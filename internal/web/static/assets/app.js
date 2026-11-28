@@ -7610,7 +7610,7 @@ function askItem(x) {
     const picked = x.pick && current[x.pick - 1]
     const told = x.delivered_at || x.state === 'withdrawn' || x.state === 'resolved'
     body.append(h('div', { class: 'ak-answered' + (x.state === 'resolved' ? ' by-agent' : '') }, h('div', { class: 'lbl' }, x.verdict + (told ? '' : ' · it hears of it when next idle')),
-      picked ? h('div', null, 'Picked: ', h('strong', null, picked.label)) : null, x.text ? h('div', null, x.text) : null))
+      picked ? h('div', null, 'Picked: ', h('strong', null, picked.label)) : null, x.text ? h('div', null, x.text) : null), askMeta(x))
     el.append(body)
     return el
   }
@@ -7635,9 +7635,16 @@ function askItem(x) {
     : [act('Answer', '', true)]
   const replyBtn = h('button', { type: 'button', class: 'btn small', title: 'Send your words and keep the ask open (⌘↵)', onclick: () => replyAsk(x) }, 'Reply, keep open')
   body.append(note, h('div', { class: 'ak-acts' }, replyBtn, ...acts, act('Close without answer', 'dismiss')),
-    h('div', { class: 'ak-hint' }, 'A reply keeps it open and lets the agent add to it (⌘↵); the others close it (⇧⌘↵ for the first). Either reaches the agent when it is next idle.'))
+    h('div', { class: 'ak-hint' }, 'A reply keeps it open and lets the agent add to it (⌘↵); the others close it (⇧⌘↵ for the first). Either reaches the agent when it is next idle.'),
+    askMeta(x))
   el.append(body)
   return el
+}
+
+// askMeta is the line at an ask's foot that names it as psps ask and the
+// agent do: its number, kind, agent and when it was asked.
+function askMeta(x) {
+  return h('div', { class: 'ak-meta' }, `#${x.id} · ${x.kind} · ${x.agent_id} · ${new Date(x.created_at).toLocaleString()}`)
 }
 
 // replyAsk sends the operator's words to open ask x, keeping it open.
