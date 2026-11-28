@@ -68,13 +68,13 @@ func TestControlOpensWhatItsEnvTicksOnTheAgentsItReaches(t *testing.T) {
 	if _, err := m.Expose(ctx, "dev", "control", api.Expose{Envs: []string{"ops", "ro"}}); err == nil || !strings.Contains(err.Error(), "one control env") {
 		t.Fatalf("two envs: %v", err)
 	}
-	if len(m.controlEnv(boss)) != 0 {
-		t.Fatal("an address before the service is on")
+	if envVar(m.agentEnv(boss), "PSPS_CONTROL_URL") == "" {
+		t.Fatal("no address before the service is on")
 	}
 	if _, err := m.Expose(ctx, "dev", "control", api.Expose{Envs: []string{"ops"}, Settings: proxy.Patch{Set: map[string]any{"reach": []string{"far"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if env := m.controlEnv(boss); len(env) != 2 || !strings.HasPrefix(env[1], "GERO_CONTROL_URL=") || !strings.HasPrefix(env[0], "PSPS_CONTROL_URL=http://127.0.0.1:") || !strings.HasSuffix(env[0], "/control") {
+	if env := m.agentEnv(boss); envVar(env, "GERO_CONTROL_URL") == "" || !strings.HasPrefix(envVar(env, "PSPS_CONTROL_URL"), "http://127.0.0.1:") || !strings.HasSuffix(envVar(env, "PSPS_CONTROL_URL"), "/control") {
 		t.Fatalf("%q", env)
 	}
 	ctl := func(from store.Agent, method, path, body string) (int, string) {
@@ -226,15 +226,12 @@ func TestControlOpensWhatItsEnvTicksOnTheAgentsItReaches(t *testing.T) {
 		t.Fatalf("%d %s", code, out)
 	}
 
-	// Off, it answers no one, and the agents start without its address.
+	// Off, it answers no one.
 	if err := m.Unexpose(ctx, "dev", "control"); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := ctl(boss, "GET", "/agents", ""); code != http.StatusForbidden || !strings.Contains(out, "isolation dev has no control") {
 		t.Fatalf("%d %s", code, out)
-	}
-	if len(m.controlEnv(boss)) != 0 {
-		t.Fatal("an address after the service is off")
 	}
 	_ = hidden
 }

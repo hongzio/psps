@@ -42,9 +42,9 @@ func TestAnAgentLeavesAsksAndHearsTheAnswers(t *testing.T) {
 	e.waitFor("the agent", func() bool { return status(m, a.ID) == event.StatusIdle })
 	stored, _ := m.store.Agent(a.ID)
 
-	// Off: no address, and the port refuses.
-	if env := m.askEnv(stored); env != nil {
-		t.Fatalf("an address while off: %q", env)
+	// Off: the address is there all the same, and the port refuses.
+	if envVar(m.agentEnv(stored), "PSPS_ASK_URL") == "" {
+		t.Fatal("no address while off, since a service turned on later reaches a running process by it")
 	}
 	if code, out := mailAs(t, m, testIsoID, a.ID, "POST", "/asks", `{"title":"x"}`); code != http.StatusForbidden || !strings.Contains(out, "psps iso expose dev ask") {
 		t.Fatalf("off: %d %s", code, out)
@@ -53,7 +53,7 @@ func TestAnAgentLeavesAsksAndHearsTheAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok, _ := m.store.MailToken(a.ID)
-	if env := m.askEnv(stored); len(env) != 2 || env[0] != "PSPS_ASK_URL="+askproxy.URL(tok) {
+	if env := m.agentEnv(stored); envVar(env, "PSPS_ASK_URL") != askproxy.URL(tok) {
 		t.Fatalf("env %q", env)
 	}
 	if code, out := mailAt(m, testIsoID, "GET", "/a/nope/asks", ""); code != http.StatusForbidden {

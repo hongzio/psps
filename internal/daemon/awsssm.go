@@ -15,9 +15,7 @@ import (
 
 	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/event"
-	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/awsproxy"
-	"github.com/hongzio/psps/internal/proxy/mailproxy"
 	"github.com/hongzio/psps/internal/store"
 )
 
@@ -137,20 +135,6 @@ func (m *Manager) awsStrict(iso string) (store.Exposure, bool) {
 		json.Unmarshal(x.Settings, &st)
 	}
 	return x, st.Strict()
-}
-
-// awsEnv is an agent process's address for asking psps to run SSM
-// commands, while its isolation is in strict mode.
-func (m *Manager) awsEnv(a store.Agent) []string {
-	if _, strict := m.awsStrict(a.IsolationID); !strict {
-		return nil
-	}
-	tok, err := m.store.MailToken(a.ID)
-	if err != nil {
-		m.log.Printf("agent %s: aws token: %v", a.ID, err)
-		return nil
-	}
-	return proxy.AgentEnv("AWS_URL", mailproxy.URL(tok)+"/aws", m.fromGero(a.IsolationID))
 }
 
 func (m *Manager) awsRoutes(mux *http.ServeMux, iso string) {

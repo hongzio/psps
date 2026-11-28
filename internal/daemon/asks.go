@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/hongzio/psps/internal/api"
-	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/askproxy"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -33,20 +32,6 @@ func (m *Manager) askOn(iso string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// askEnv is an agent process's asks' address, while its isolation lets
-// agents leave asks.
-func (m *Manager) askEnv(a store.Agent) []string {
-	if on, err := m.askOn(a.IsolationID); err != nil || !on {
-		return nil
-	}
-	tok, err := m.store.MailToken(a.ID)
-	if err != nil {
-		m.log.Printf("agent %s: ask token: %v", a.ID, err)
-		return nil
-	}
-	return proxy.AgentEnv("ASK_URL", askproxy.URL(tok), m.fromGero(a.IsolationID))
 }
 
 // --- what agents ask, through their isolation's tunnel ----------------------

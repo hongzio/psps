@@ -47,9 +47,10 @@ func TestAgentsKeepCardsOnTheBoardsTheirIsolationIsGiven(t *testing.T) {
 		return mailAs(t, m, a.IsolationID, a.ID, method, "/kanban"+path, body)
 	}
 
-	// Off by default: no address, and the port refuses.
-	if env := m.kanbanEnv(lead); env != nil {
-		t.Fatalf("an address while off: %q", env)
+	// Off by default: the address is there all the same, and the port
+	// refuses.
+	if envVar(m.agentEnv(lead), "PSPS_KANBAN_URL") == "" {
+		t.Fatal("no address while off, since a service turned on later reaches a running process by it")
 	}
 	if code, out := kb(lead, "GET", "", ""); code != http.StatusForbidden || !strings.Contains(out, "psps iso expose dev kanban") {
 		t.Fatalf("off: %d %s", code, out)
@@ -93,7 +94,7 @@ func TestAgentsKeepCardsOnTheBoardsTheirIsolationIsGiven(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok, _ := m.store.MailToken(lead.ID)
-	if env := m.kanbanEnv(lead); len(env) == 0 || env[0] != "PSPS_KANBAN_URL="+kanbanproxy.URL(tok) {
+	if env := m.agentEnv(lead); envVar(env, "PSPS_KANBAN_URL") != kanbanproxy.URL(tok) {
 		t.Fatalf("env %q", env)
 	}
 	if code, out := mailAt(m, testIsoID, "GET", "/a/nope/kanban", ""); code != http.StatusForbidden || !strings.Contains(out, "not the address of an agent") {

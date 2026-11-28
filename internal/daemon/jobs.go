@@ -69,20 +69,6 @@ func (m *Manager) jobOf(iso string) (store.Exposure, bool, error) {
 	return x, err == nil, err
 }
 
-// jobEnv is an agent process's job address, while its isolation has the
-// job service.
-func (m *Manager) jobEnv(a store.Agent) []string {
-	if _, on, err := m.jobOf(a.IsolationID); err != nil || !on {
-		return nil
-	}
-	tok, err := m.store.MailToken(a.ID)
-	if err != nil {
-		m.log.Printf("agent %s: job token: %v", a.ID, err)
-		return nil
-	}
-	return proxy.AgentEnv("JOB_URL", jobproxy.URL(tok), m.fromGero(a.IsolationID))
-}
-
 // runner is the runner (the job env) name.
 func (m *Manager) runner(name string) (jobproxy.Env, error) {
 	var e jobproxy.Env

@@ -45,8 +45,8 @@ func TestStrictSSMAsksThePersonInTheAgentsConversation(t *testing.T) {
 		t.Helper()
 		return mailAs(t, m, a.IsolationID, a.ID, "POST", "/aws/ssm", body)
 	}
-	if len(m.awsEnv(a)) != 0 {
-		t.Fatal("an address before strict mode")
+	if envVar(m.agentEnv(a), "PSPS_AWS_URL") == "" {
+		t.Fatal("no address before strict mode")
 	}
 	if code, body := ask(`{"instance":"` + inst + `","command":"uptime"}`); code != 409 || !strings.Contains(body, "not in strict SSM mode") {
 		t.Fatalf("direct mode: %d %s", code, body)
@@ -54,7 +54,7 @@ func TestStrictSSMAsksThePersonInTheAgentsConversation(t *testing.T) {
 	if _, err := m.Expose(ctx, "dev", "aws", api.Expose{Settings: proxy.Patch{Set: map[string]any{"ssm": "strict"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if env := m.awsEnv(a); len(env) != 2 || !strings.HasPrefix(env[1], "GERO_AWS_URL=") || !strings.HasPrefix(env[0], "PSPS_AWS_URL=http://127.0.0.1:") || !strings.HasSuffix(env[0], "/aws") {
+	if env := m.agentEnv(a); envVar(env, "GERO_AWS_URL") == "" || !strings.HasPrefix(envVar(env, "PSPS_AWS_URL"), "http://127.0.0.1:") || !strings.HasSuffix(envVar(env, "PSPS_AWS_URL"), "/aws") {
 		t.Fatalf("%q", env)
 	}
 	if code, body := ask(`{"instance":"i-0fffffffffffffff0","command":"uptime"}`); code != 400 || !strings.Contains(body, "not on this environment's allowlist") {

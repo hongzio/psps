@@ -20,7 +20,6 @@ import (
 	"github.com/hongzio/psps/internal/cron"
 	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/event"
-	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/controlproxy"
 	"github.com/hongzio/psps/internal/proxy/cronproxy"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
@@ -83,20 +82,6 @@ func (m *Manager) controlOf(iso string) (controlScope, bool, error) {
 	}
 	s.elsewhere = driver.Approvals(cmp.Or(st.Approvals, string(driver.ApprovalsAsk)))
 	return s, true, nil
-}
-
-// controlEnv is an agent process's control address, while its isolation
-// has the control service.
-func (m *Manager) controlEnv(a store.Agent) []string {
-	if _, on, err := m.controlOf(a.IsolationID); err != nil || !on {
-		return nil
-	}
-	tok, err := m.store.MailToken(a.ID)
-	if err != nil {
-		m.log.Printf("agent %s: control token: %v", a.ID, err)
-		return nil
-	}
-	return proxy.AgentEnv("CONTROL_URL", controlproxy.URL(tok), m.fromGero(a.IsolationID))
 }
 
 // controlCall is one request: the agent that makes it, and its scope.

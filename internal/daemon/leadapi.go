@@ -13,7 +13,6 @@ import (
 
 	"github.com/hongzio/psps/internal/api"
 	"github.com/hongzio/psps/internal/driver"
-	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/teamproxy"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -32,21 +31,6 @@ func (m *Manager) teamOn(iso string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// teamEnv is an agent process's team address, while its isolation has the
-// team service. Every agent gets it, so a lead made later needs no new
-// process; only a lead's answers.
-func (m *Manager) teamEnv(a store.Agent) []string {
-	if on, err := m.teamOn(a.IsolationID); err != nil || !on {
-		return nil
-	}
-	tok, err := m.store.MailToken(a.ID)
-	if err != nil {
-		m.log.Printf("agent %s: team token: %v", a.ID, err)
-		return nil
-	}
-	return proxy.AgentEnv("TEAM_URL", teamproxy.URL(tok), m.fromGero(a.IsolationID))
 }
 
 // teamRoutes adds the leads' teams to isolation iso's mail port. Nothing

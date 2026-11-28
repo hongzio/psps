@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/hongzio/psps/internal/api"
-	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -75,20 +74,6 @@ func (m *Manager) kanbanOf(iso string) (x store.Exposure, s kanbanproxy.Settings
 		json.Unmarshal(x.Settings, &s)
 	}
 	return x, s, true, nil
-}
-
-// kanbanEnv is an agent process's boards' address, while its isolation
-// has kanban.
-func (m *Manager) kanbanEnv(a store.Agent) []string {
-	if _, _, on, err := m.kanbanOf(a.IsolationID); err != nil || !on {
-		return nil
-	}
-	tok, err := m.store.MailToken(a.ID)
-	if err != nil {
-		m.log.Printf("agent %s: kanban token: %v", a.ID, err)
-		return nil
-	}
-	return proxy.AgentEnv("KANBAN_URL", kanbanproxy.URL(tok), m.fromGero(a.IsolationID))
 }
 
 // kanbanColors are every board's env (its color and slug), by name.

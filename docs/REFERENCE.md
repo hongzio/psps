@@ -454,6 +454,11 @@ one to ask, so it does not.
   refuses waits for a new process like the rest. That waits for an idle moment, and a
   change of the isolation's waits too until nothing Claude started runs in the
   background (a shell, a subagent), which would end with the process.
+  An agent's own addresses (`PSPS_MAIL_URL`, `PSPS_CRON_URL`, `PSPS_ASK_URL`,
+  `PSPS_TEAM_URL`, `PSPS_CONTROL_URL`, `PSPS_JOB_URL`, `PSPS_KANBAN_URL`,
+  `PSPS_AWS_URL`) wait for none of this. Every process starts with all of
+  them, whatever is on, and each answers by what is on now. A service turned
+  on reaches a running agent at once, and one turned off refuses it.
 - An isolation is an ID to psps (`7f3a9c1b`); its name is what people call
   it. Everything that belongs to it names it by ID: its agents, exposures,
   tokens and accounts in the store, and its container, network and volumes

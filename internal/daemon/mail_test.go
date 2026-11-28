@@ -209,8 +209,8 @@ func TestMailOutlivesTheDaemonAndIsReadOnce(t *testing.T) {
 	}
 }
 
-// An agent starts with its own address while its isolation takes mail, and
-// gets one at its next idle moment once it does; the address answers
+// An agent starts with its own address whether or not its isolation takes
+// mail, so turning mail on reaches a running process; the address answers
 // through the isolation's tunnel.
 func TestAnAgentsOwnAddressReachesTheDaemonThroughTheTunnel(t *testing.T) {
 	e := newTestEnv(t)
@@ -221,15 +221,13 @@ func TestAnAgentsOwnAddressReachesTheDaemonThroughTheTunnel(t *testing.T) {
 	m.SetProxies(proxy.NewRegistry(mailproxy.Service{}), creds.TestStore(filepath.Join(t.TempDir(), "credentials")))
 	m.tunnelPort = func(int) int { return port }
 	a, _ := m.CreateAgent(ctx, api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Handle: "alice"})
+	tok, _ := e.st.MailToken(a.ID)
 	m.Send(a.ID, "mail address")
-	e.waitFor("an answer", func() bool { return e.hasAssistant(a.ID, "echo: mail=") })
+	e.waitFor("its address while mail is off", func() bool { return e.hasAssistant(a.ID, "echo: mail="+mailproxy.URL(tok)) })
 
 	if _, err := m.Expose(ctx, "dev", "mail", api.Expose{}); err != nil {
 		t.Fatal(err)
 	}
-	tok, _ := e.st.MailToken(a.ID)
-	m.Send(a.ID, "mail address")
-	e.waitFor("its address", func() bool { return e.hasAssistant(a.ID, "echo: mail="+mailproxy.URL(tok)) })
 	req, _ := e.fc.lastSync()
 	var skill bool
 	for _, f := range req.Files {

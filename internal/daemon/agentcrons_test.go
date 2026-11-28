@@ -34,9 +34,9 @@ func TestAnAgentKeepsCronsOfItsOwn(t *testing.T) {
 	e.waitFor("the agent", func() bool { return status(m, a.ID) == event.StatusIdle })
 	stored, _ := m.store.Agent(a.ID)
 
-	// Off: no address, and the port refuses.
-	if env := m.cronEnv(stored); env != nil {
-		t.Fatalf("an address while off: %q", env)
+	// Off: the address is there all the same, and the port refuses.
+	if envVar(m.agentEnv(stored), "PSPS_CRON_URL") == "" {
+		t.Fatal("no address while off, since a service turned on later reaches a running process by it")
 	}
 	if code, out := mailAs(t, m, testIsoID, a.ID, "GET", "/crons", ""); code != http.StatusForbidden || !strings.Contains(out, "psps iso expose dev cron") {
 		t.Fatalf("off: %d %s", code, out)
@@ -45,7 +45,7 @@ func TestAnAgentKeepsCronsOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok, _ := m.store.MailToken(a.ID)
-	if env := m.cronEnv(stored); len(env) != 2 || env[0] != "PSPS_CRON_URL="+cronproxy.URL(tok) || env[1] != "GERO_CRON_URL="+cronproxy.URL(tok) {
+	if env := m.agentEnv(stored); envVar(env, "PSPS_CRON_URL") != cronproxy.URL(tok) || envVar(env, "GERO_CRON_URL") != cronproxy.URL(tok) {
 		t.Fatalf("env %q", env)
 	}
 	if code, out := mailAt(m, testIsoID, "GET", "/a/nope/crons", ""); code != http.StatusForbidden {

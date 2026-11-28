@@ -17,7 +17,13 @@ import (
 	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/event"
 	"github.com/hongzio/psps/internal/proxy"
+	"github.com/hongzio/psps/internal/proxy/askproxy"
+	"github.com/hongzio/psps/internal/proxy/controlproxy"
+	"github.com/hongzio/psps/internal/proxy/cronproxy"
+	"github.com/hongzio/psps/internal/proxy/jobproxy"
+	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
+	"github.com/hongzio/psps/internal/proxy/teamproxy"
 	"github.com/hongzio/psps/internal/store"
 )
 
@@ -53,18 +59,34 @@ func (m *Manager) mailReach(iso string) (bool, []string, error) {
 	return true, s.To, nil
 }
 
-// mailEnv is an agent process's own address, while its isolation takes
-// mail.
-func (m *Manager) mailEnv(a store.Agent) []string {
-	if on, _, err := m.mailReach(a.IsolationID); err != nil || !on {
-		return nil
-	}
+// agentEnv is an agent process's own addresses, on its isolation's mail
+// port: one for each service its token opens. Each is given whether or not
+// the service is on there now. The port always listens, and each request
+// asks whether the service is on and answers why not. A service turned on
+// later then reaches an agent whose process is running, where a
+// replacement may be long in coming: it waits for every background task to
+// end, and a daemon restart forgets it.
+func (m *Manager) agentEnv(a store.Agent) []string {
 	tok, err := m.store.MailToken(a.ID)
 	if err != nil {
 		m.log.Printf("agent %s: mail token: %v", a.ID, err)
 		return nil
 	}
-	return proxy.AgentEnv("MAIL_URL", mailproxy.URL(tok), m.fromGero(a.IsolationID))
+	gero := m.fromGero(a.IsolationID)
+	var env []string
+	for _, v := range [][2]string{
+		{"MAIL_URL", mailproxy.URL(tok)},
+		{"CRON_URL", cronproxy.URL(tok)},
+		{"ASK_URL", askproxy.URL(tok)},
+		{"TEAM_URL", teamproxy.URL(tok)},
+		{"CONTROL_URL", controlproxy.URL(tok)},
+		{"JOB_URL", jobproxy.URL(tok)},
+		{"KANBAN_URL", kanbanproxy.URL(tok)},
+		{"AWS_URL", mailproxy.URL(tok) + "/aws"},
+	} {
+		env = append(env, proxy.AgentEnv(v[0], v[1], gero)...)
+	}
+	return env
 }
 
 // letter is mail as its recipient reads it, naming the sender as it is

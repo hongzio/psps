@@ -11,7 +11,6 @@ import (
 
 	"github.com/hongzio/psps/internal/api"
 	"github.com/hongzio/psps/internal/cron"
-	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/cronproxy"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -30,20 +29,6 @@ func (m *Manager) cronOn(iso string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// cronEnv is an agent process's crons' address, while its isolation lets
-// agents set crons.
-func (m *Manager) cronEnv(a store.Agent) []string {
-	if on, err := m.cronOn(a.IsolationID); err != nil || !on {
-		return nil
-	}
-	tok, err := m.store.MailToken(a.ID)
-	if err != nil {
-		m.log.Printf("agent %s: cron token: %v", a.ID, err)
-		return nil
-	}
-	return proxy.AgentEnv("CRON_URL", cronproxy.URL(tok), m.fromGero(a.IsolationID))
 }
 
 // cronRoutes adds the agents' crons to isolation iso's mail port. Nothing

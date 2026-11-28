@@ -566,14 +566,7 @@ func (r *runtime) kickLocked() {
 			env = r.m.accountEnv(store.HostIsolation)
 		} else {
 			env, mcp = r.m.launchEnv(r.agent.IsolationID)
-			env = append(env, r.m.mailEnv(r.agent)...)
-			env = append(env, r.m.cronEnv(r.agent)...)
-			env = append(env, r.m.askEnv(r.agent)...)
-			env = append(env, r.m.teamEnv(r.agent)...)
-			env = append(env, r.m.controlEnv(r.agent)...)
-			env = append(env, r.m.jobEnv(r.agent)...)
-			env = append(env, r.m.kanbanEnv(r.agent)...)
-			env = append(env, r.m.awsEnv(r.agent)...)
+			env = append(env, r.m.agentEnv(r.agent)...)
 			shares, _ = r.m.mountsFor(r.agent.IsolationID)
 		}
 		if d, ok := r.drv.(driver.Rooted); ok {
