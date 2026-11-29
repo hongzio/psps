@@ -108,7 +108,7 @@ func TestABoardsCardsAndHistoryFollowItsEnvsRename(t *testing.T) {
 	}
 }
 
-func TestABoardListsItsColumnsInOrderAndMovedCardsLast(t *testing.T) {
+func TestABoardListsItsColumnsInOrderAndMovedCardsFirst(t *testing.T) {
 	s := open(t)
 	a, _ := s.AddCard(KanbanCard{Board: "b", Title: "a", Status: CardDone}, Operator)
 	b, _ := s.AddCard(KanbanCard{Board: "b", Title: "b", Status: CardTodo}, Operator)
@@ -121,7 +121,7 @@ func TestABoardListsItsColumnsInOrderAndMovedCardsLast(t *testing.T) {
 		ids = append(ids, x.ID)
 	}
 	got, _ := json.Marshal(ids)
-	want, _ := json.Marshal([]int64{b.ID, c.ID, a.ID})
+	want, _ := json.Marshal([]int64{a.ID, c.ID, b.ID})
 	if string(got) != string(want) {
 		t.Fatalf("order %s, want %s", got, want)
 	}

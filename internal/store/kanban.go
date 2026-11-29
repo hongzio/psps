@@ -251,15 +251,15 @@ func (s *Store) Card(id int64) (KanbanCard, error) {
 	return c, err
 }
 
-// Cards are the cards on boards, not deleted: by column, then the order
-// they came into it.
+// Cards are the cards on boards, not deleted: by column, then the last
+// to come into it first.
 func (s *Store) Cards(boards []string) ([]KanbanCard, error) {
 	out := []KanbanCard{}
 	if len(boards) == 0 {
 		return out, nil
 	}
 	q := `SELECT ` + cardCols + ` FROM kanban_cards c WHERE c.deleted_at IS NULL AND c.board IN (` + placeholders(len(boards)) + `)
-		ORDER BY CASE c.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 ELSE 2 END, c.moved_at, c.id`
+		ORDER BY CASE c.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 ELSE 2 END, c.moved_at DESC, c.id DESC`
 	rows, err := s.db.Query(q, anys(boards)...)
 	if err != nil {
 		return nil, err
