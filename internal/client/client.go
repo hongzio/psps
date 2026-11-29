@@ -238,6 +238,10 @@ func (c *Client) Interrupt(ctx context.Context, id string) error {
 	return c.do(ctx, "POST", "/v1/agents/"+url.PathEscape(id)+"/interrupt", nil, nil)
 }
 
+func (c *Client) Reload(ctx context.Context, id string) error {
+	return c.do(ctx, "POST", "/v1/agents/"+url.PathEscape(id)+"/reload", nil, nil)
+}
+
 func (c *Client) SetOptions(ctx context.Context, id string, o driver.Options) error {
 	return c.do(ctx, "PUT", "/v1/agents/"+url.PathEscape(id)+"/options", o, nil)
 }

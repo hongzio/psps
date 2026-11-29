@@ -1052,6 +1052,46 @@ func TestEnvChangeReplacesIdleProcess(t *testing.T) {
 	e.waitFor("new process sees the new environment", func() bool { return e.hasAssistant(a.ID, "echo: env=v1") })
 }
 
+// A reload replaces an idle process at once, with no message: the new one
+// resumes the conversation and reads the environment afresh.
+func TestAReloadReplacesTheProcessAtOnce(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	m, stop := e.daemon()
+	defer stop()
+	a, err := m.CreateAgent(ctx, api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Prompt: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("first answer", func() bool { return e.hasAssistant(a.ID, "echo: one") && status(m, a.ID) == event.StatusIdle })
+	before := agentPID(t, m, a.ID)
+	started := func() int {
+		n := 0
+		for _, ev := range e.events(a.ID) {
+			if ev.Kind == event.KindNotice && strings.HasPrefix(ev.Text, "codex started") {
+				n++
+			}
+		}
+		return n
+	}
+	n := started()
+
+	if err := m.Reload(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("a new process, with no message", func() bool {
+		ag, _ := m.Agent(a.ID)
+		return started() == n+1 && ag.State.Alive && status(m, a.ID) == event.StatusIdle
+	})
+	if pid := agentPID(t, m, a.ID); pid == before {
+		t.Fatalf("the same process %d", pid)
+	}
+	if err := m.Send(a.ID, "two"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the conversation goes on", func() bool { return e.hasAssistant(a.ID, "echo: two") })
+}
+
 // A message sent while the idle process is being replaced goes to the next
 // one, not into the process on its way out, where it would be cut off.
 func TestAMessageSentAsTheProcessIsReplacedGoesToTheNextOne(t *testing.T) {

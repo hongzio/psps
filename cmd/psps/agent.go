@@ -17,7 +17,7 @@ import (
 
 func agentCmd(p paths.Paths, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: psps agent new|ls|log|send|inbox|mail|cron|approve|interrupt|set|rename|id|team|archive|restore|fork|rm")
+		return errors.New("usage: psps agent new|ls|log|send|inbox|mail|cron|approve|interrupt|reload|set|rename|id|team|archive|restore|fork|rm")
 	}
 	c, err := connect(p)
 	if err != nil {
@@ -182,6 +182,13 @@ func agentCmd(p paths.Paths, args []string) error {
 			return errors.New("usage: psps agent interrupt ID")
 		}
 		return c.Interrupt(ctx, pos[0])
+
+	case "reload":
+		pos := parse(fs, args[1:])
+		if len(pos) != 1 {
+			return errors.New("usage: psps agent reload ID")
+		}
+		return c.Reload(ctx, pos[0])
 
 	case "set":
 		opts := optFlags()

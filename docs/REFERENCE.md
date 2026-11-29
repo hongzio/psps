@@ -459,6 +459,13 @@ one to ask, so it does not.
   `PSPS_AWS_URL`) wait for none of this. Every process starts with all of
   them, whatever is on, and each answers by what is on now. A service turned
   on reaches a running agent at once, and one turned off refuses it.
+- To replace an agent's process now, use `psps agent reload ID`, or the
+  reload icon beside the agent's name in the web. The new process starts
+  at once with no message and resumes the conversation. It reads its
+  isolation's services and environment, its options and its skills afresh.
+  Only an idle agent with nothing in the background can be reloaded, since
+  those tasks would end with the process. The icon is disabled otherwise,
+  and its tooltip says why.
 - An isolation is an ID to psps (`7f3a9c1b`); its name is what people call
   it. Everything that belongs to it names it by ID: its agents, exposures,
   tokens and accounts in the store, and its container, network and volumes

@@ -55,6 +55,9 @@ type runtime struct {
 	// nothing in the background (envRestartDue), so a changed isolation
 	// environment, or Claude's changed options, reach it.
 	restartWhenIdle bool
+	// relaunch starts a process with nothing queued, the next one after
+	// a reload (reload) ended the last.
+	relaunch bool
 
 	outbox []store.Pending
 	// decisions are made but not yet in the log, re-applied to a driver
@@ -552,8 +555,8 @@ func (r *runtime) kickLocked() {
 	}
 	// No process: the next one reads the environment afresh anyway.
 	r.restartWhenIdle = false
-	if st.Queued > 0 && !r.starting && !r.stopping && fenced {
-		r.starting = true
+	if (st.Queued > 0 || r.relaunch) && !r.starting && !r.stopping && fenced {
+		r.starting, r.relaunch = true, false
 		// On the Mac the agent has the user's own environment and psps
 		// itself; what an isolation is given to reach psps it needs not,
 		// only an account.
@@ -760,6 +763,38 @@ func (r *runtime) interrupt() error {
 	}
 	r.drv.Interrupt()
 	r.kickLocked()
+	return nil
+}
+
+// reload replaces the agent's process now with one that resumes its
+// conversation and reads its environment, options and skills afresh. It
+// starts at once, with no message to send. The process must be idle with
+// nothing in the background, since those tasks would end with it. An agent
+// with no process gets one.
+func (r *runtime) reload() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.caughtUp || r.att == nil {
+		return httpError{http.StatusConflict, errors.New("the agent is not connected")}
+	}
+	st := r.drv.State()
+	switch {
+	case r.starting || r.stopping:
+		return httpError{http.StatusConflict, errors.New("its process is being replaced already")}
+	case st.Busy || st.Status != event.StatusIdle || st.Queued > 0 || len(r.outbox) > 0:
+		return httpError{http.StatusConflict, errors.New("it is not idle; reload it once its turn ends")}
+	case st.Background > 0:
+		return httpError{http.StatusConflict, fmt.Errorf("it runs %d task(s) in the background, which would end with its process", st.Background)}
+	}
+	r.relaunch = true
+	if !st.Alive {
+		r.kickLocked()
+		return nil
+	}
+	r.stopping, r.restartWhenIdle = true, false
+	r.m.log.Printf("agent %s: reloading its process", r.agent.ID)
+	client, id := r.client, r.agent.ID
+	go client.Signal(r.ctx, id, "TERM")
 	return nil
 }
 

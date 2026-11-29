@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/hongzio/psps/internal/driver"
+	"github.com/hongzio/psps/internal/event"
+	"github.com/hongzio/psps/internal/shim"
 	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -57,6 +59,32 @@ func TestNewOptionsWaitForWhatRunsInTheBackground(t *testing.T) {
 		}
 		if got := r.envRestartDue(st); got != c.replace {
 			t.Fatalf("%s %+v: replaced with nothing in the background = %v, want %v", c.kind, c.o, got, c.replace)
+		}
+	}
+}
+
+// stateDriver is a driver whose state is what a test says.
+type stateDriver struct {
+	driver.Driver
+	st driver.State
+}
+
+func (d stateDriver) State() driver.State { return d.st }
+
+// A reload refuses a process that is not idle, or runs tasks in the
+// background that would end with it, and ends nothing then.
+func TestAReloadWaitsForAnIdleProcessWithNothingInTheBackground(t *testing.T) {
+	for _, c := range []struct {
+		why string
+		st  driver.State
+	}{
+		{"working", driver.State{Alive: true, Busy: true, Status: event.StatusWorking}},
+		{"queued", driver.State{Alive: true, Status: event.StatusIdle, Queued: 1}},
+		{"in the background", driver.State{Alive: true, Status: event.StatusIdle, Background: 1}},
+	} {
+		r := &runtime{caughtUp: true, att: &shim.Attachment{}, drv: stateDriver{st: c.st}}
+		if err := r.reload(); err == nil || r.stopping || r.relaunch {
+			t.Fatalf("%s: reloaded (%v)", c.why, err)
 		}
 	}
 }

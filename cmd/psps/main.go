@@ -74,6 +74,7 @@ const usage = `psps — run coding agents in isolated containers
   psps agent approve ID APPROVAL accept|decline|cancel
   psps agent answer ID APPROVAL ANSWER...   answer a question the agent asks, one answer per question
   psps agent interrupt ID
+  psps agent reload ID          a new process now, resuming its conversation (env, options, skills read afresh); idle, nothing in the background
   psps agent set ID [--model M] [--effort E] [--approvals never|auto|ask|default]
   psps agent rename ID NAME...   only the name changes; a running turn carries on
   psps agent id ID NEW-ID|--clear   an ID of your own, unique among all agents; usable wherever an ID is

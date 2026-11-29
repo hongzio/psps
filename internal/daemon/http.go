@@ -353,6 +353,9 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/agents/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, m.Interrupt(r.PathValue("id")))
 	})
+	mux.HandleFunc("POST /v1/agents/{id}/reload", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, m.Reload(r.PathValue("id")))
+	})
 	mux.HandleFunc("PUT /v1/agents/{id}/options", func(w http.ResponseWriter, r *http.Request) {
 		var req driver.Options
 		if !decode(w, r, &req) {

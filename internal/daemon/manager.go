@@ -1278,6 +1278,16 @@ func (m *Manager) Interrupt(id string) error {
 	return r.interrupt()
 }
 
+// Reload replaces an idle agent's process with one that resumes its
+// conversation, for what a new process reads as it starts (runtime.reload).
+func (m *Manager) Reload(id string) error {
+	r, err := m.runtime(id)
+	if err != nil {
+		return err
+	}
+	return r.reload()
+}
+
 func (m *Manager) SetOptions(id string, o driver.Options) error {
 	if err := o.Check(); err != nil {
 		return badRequest(err)

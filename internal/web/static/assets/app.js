@@ -2587,6 +2587,28 @@ function agentView() {
   return frag
 }
 
+// reloadBlock is why a's process cannot be reloaded now, or '': only an
+// idle one with nothing in the background, which would end with it.
+function reloadBlock(a) {
+  const st = a.state || {}
+  if ((st.status || 'idle') !== 'idle' || st.busy || st.queued) return 'Reload: not while it is not idle'
+  const tasks = liveTasks(a)
+  if (st.background || tasks.length) return `Reload: not while ${tasks.length ? tasksSummary(tasks) : plural(st.background, 'task') + ' running'} in the background, which would end with its process`
+  return ''
+}
+
+// reloadButton ends a's process and starts a new one at once, resuming
+// its conversation, for what a process reads only as it starts: its
+// isolation's services and environment, its options, its skills.
+function reloadButton(a) {
+  const why = reloadBlock(a)
+  return h('button', {
+    type: 'button', class: 'title-tool', 'aria-label': 'Reload agent', disabled: !!why,
+    title: why || 'Reload: a new process now, resuming the conversation, with its environment, options and skills read afresh',
+    onclick: () => guarded(async () => { await api('POST', `/v1/agents/${enc(a.id)}/reload`); toast('Reloading') }),
+  }, icon('rotate-cw'))
+}
+
 // forkedFrom is the ID of the agent a was forked from, while psps has it.
 function forkedFrom(a) {
   const from = a.forked_from && agentById(a.forked_from)
@@ -2603,6 +2625,7 @@ function renderTopbar() {
   slot.replaceChildren(...[
     topbar([agentTitle(a),
       h('button', { type: 'button', class: 'title-tool', title: 'Name, ID and team', 'aria-label': 'Edit agent', onclick: () => editAgent(a) }, icon('pencil')),
+      a.archived_at ? null : reloadButton(a),
       a.archived_at ? null : h('button', {
         type: 'button', class: 'title-tool', title: a.no_archive ? 'Archiving is prevented in Agent settings' : 'Archive (x)', 'aria-label': 'Archive agent',
         disabled: !!a.no_archive, onclick: () => askArchive(a),
