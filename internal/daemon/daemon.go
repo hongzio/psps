@@ -150,7 +150,7 @@ func startWeb(p paths.Paths, m *Manager, logger *log.Logger) (*http.Server, erro
 	if err != nil {
 		return nil, err
 	}
-	ws := &web.Server{API: m.Handler(), TokenFile: p.WebToken()}
+	ws := &web.Server{API: m.Handler(), TokenFile: p.WebToken(), Cookie: web.CookieName(l.Addr().(*net.TCPAddr).Port)}
 	srv := &http.Server{Handler: ws.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {

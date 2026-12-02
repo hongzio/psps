@@ -1,7 +1,9 @@
 package web
 
 import (
+	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -18,7 +20,7 @@ func newServer(t *testing.T) (*Server, string) {
 		t.Fatal(err)
 	}
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("api " + r.Method)) })
-	return &Server{API: api, TokenFile: path}, tok
+	return &Server{API: api, TokenFile: path, Cookie: CookieName(4376)}, tok
 }
 
 func do(h http.Handler, method, url string, mod func(*http.Request)) *httptest.ResponseRecorder {
@@ -54,10 +56,10 @@ func TestLoginLinkSetsAStrictCookie(t *testing.T) {
 		t.Fatalf("login: %d %v", w.Code, w.Header())
 	}
 	c := w.Result().Cookies()[0]
-	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Value != tok {
+	if c.Name != "psps_session_4376" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Value != tok {
 		t.Fatalf("cookie = %+v", c)
 	}
-	withCookie := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: SessionCookie, Value: tok}) }
+	withCookie := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: s.Cookie, Value: tok}) }
 	if w := do(h, "GET", "/v1/agents", withCookie); w.Body.String() != "api GET" {
 		t.Fatalf("cookie GET: %d", w.Code)
 	}
@@ -70,6 +72,45 @@ func TestLoginLinkSetsAStrictCookie(t *testing.T) {
 	}
 	if w := do(h, "GET", "/login?token=bad", nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("bad login link: %d", w.Code)
+	}
+}
+
+// A browser keeps cookies by host, not port: two daemons on one Mac, each
+// with a token of its own, must not sign each other's browser out.
+func TestTwoDaemonsShareABrowser(t *testing.T) {
+	jar, _ := cookiejar.New(nil)
+	browser := &http.Client{Jar: jar}
+	start := func() (string, string) {
+		s, tok := newServer(t)
+		srv := httptest.NewUnstartedServer(s.Handler())
+		s.Cookie = CookieName(srv.Listener.Addr().(*net.TCPAddr).Port)
+		srv.Start()
+		t.Cleanup(srv.Close)
+		return srv.URL, tok
+	}
+	a, aTok := start()
+	b, bTok := start()
+	for _, d := range [][2]string{{a, aTok}, {b, bTok}} {
+		resp, err := browser.Get(d[0] + "/login?token=" + d[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	for _, u := range []string{a, b} {
+		resp, err := browser.Get(u + "/v1/agents")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s signed out: %d", u, resp.StatusCode)
+		}
+	}
+	// The cookie of before the name had a port is not read.
+	s, tok := newServer(t)
+	if w := do(s.Handler(), "GET", "/v1/agents", func(r *http.Request) { r.AddCookie(&http.Cookie{Name: SessionCookie, Value: tok}) }); w.Code != http.StatusUnauthorized {
+		t.Fatalf("the unported cookie: %d", w.Code)
 	}
 }
 

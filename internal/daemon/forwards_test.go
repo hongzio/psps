@@ -103,7 +103,7 @@ func TestAPortOfTheIsolationsIsReachedFromTheMac(t *testing.T) {
 	}
 	e.tunnelUp(m)
 	url := fmt.Sprintf("http://127.0.0.1:%d/", host)
-	if code, body := get(t, url, "psps_session=the-web-token; app=1"); code != 200 || body != "from the isolation" {
+	if code, body := get(t, url, "psps_session_4376=the-web-token; app=1; psps_session_14376=another"); code != 200 || body != "from the isolation" {
 		t.Fatalf("%d %q", code, body)
 	}
 	if cookie != "app=1" {

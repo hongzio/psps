@@ -11,6 +11,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -24,9 +25,13 @@ import (
 var static embed.FS
 
 const (
-	// SessionCookie holds the web token. A browser sends it to every port
-	// of the host it was set for, so a forwarded port's HTTP proxy keeps
-	// it from the isolation.
+	// SessionCookie begins the name of every daemon's session cookie, which
+	// holds its web token. A browser keeps cookies by host, not port, so
+	// each daemon names its own for the port it listens on (CookieName):
+	// under one name, two daemons on one Mac would sign each other's
+	// browser out. A browser sends them all to every port of the host, so a
+	// forwarded port's HTTP proxy keeps every name that begins so from the
+	// isolation, other daemons' too.
 	SessionCookie = "psps_session"
 	// csrfHeader must accompany every request that changes something. A
 	// cross-site page cannot set a custom header without a CORS preflight,
@@ -42,6 +47,9 @@ type Server struct {
 	// Hosts are extra Host header names to accept besides loopback names and
 	// *.ts.net (what `tailscale serve` forwards).
 	Hosts []string
+	// Cookie is the session cookie's name: CookieName of the port the
+	// server listens on. Empty means SessionCookie.
+	Cookie string
 
 	mu      sync.Mutex
 	token   string
@@ -68,6 +76,16 @@ func RotateToken(path string) (string, error) {
 		return "", err
 	}
 	return tok, os.Rename(tmp, path)
+}
+
+// CookieName is the session cookie of the daemon that listens on port.
+func CookieName(port int) string { return fmt.Sprintf("%s_%d", SessionCookie, port) }
+
+func (s *Server) cookieName() string {
+	if s.Cookie != "" {
+		return s.Cookie
+	}
+	return SessionCookie
 }
 
 func (s *Server) currentToken() string {
@@ -146,7 +164,7 @@ func (s *Server) authorized(r *http.Request) (ok, bearer bool) {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return s.valid(strings.TrimPrefix(h, "Bearer ")), true
 	}
-	c, err := r.Cookie(SessionCookie)
+	c, err := r.Cookie(s.cookieName())
 	return err == nil && s.valid(c.Value), false
 }
 
@@ -169,7 +187,7 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: SessionCookie, Value: value, Path: "/", MaxAge: maxAge,
+		Name: s.cookieName(), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
 	})

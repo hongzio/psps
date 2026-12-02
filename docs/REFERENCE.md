@@ -179,7 +179,10 @@ expose it to your tailnet yourself — `psps web` prints the exact
 HTTPS certificate and decides which devices can reach it.
 
 For development, `PSPS_HOME=$PWD/.dev` keeps all state under `.dev/` and runs
-the daemon as a plain background process instead of touching launchd.
+the daemon as a plain background process instead of touching launchd. Its web
+UI listens on 4377 (`PSPS_WEB_ADDR` moves any daemon's). Each daemon's session
+cookie is named for its port, so one browser stays signed in to every daemon
+on the Mac at once.
 
 #### Bookmarks
 

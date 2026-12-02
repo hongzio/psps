@@ -84,6 +84,7 @@ func TestPspsCookiesAreKeptFromTheIsolation(t *testing.T) {
 	dial := inside(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, host = r.Header.Clone(), r.Host
 		w.Header().Add("Set-Cookie", "psps_session=planted; Path=/")
+		w.Header().Add("Set-Cookie", "psps_session_4376=planted; Path=/")
 		w.Header().Add("Set-Cookie", "app=1; Path=/")
 		w.Header().Add("Set-Cookie", "wide=1; Domain=localhost; Path=/; HttpOnly")
 		io.WriteString(w, "hello")
@@ -93,7 +94,8 @@ func TestPspsCookiesAreKeptFromTheIsolation(t *testing.T) {
 
 	req, _ := http.NewRequest("GET", mac.URL+"/x", nil)
 	req.Host = "localhost:5173"
-	req.Header.Set("Cookie", "theme=dark; psps_session=the-web-token; app=1")
+	// Every daemon's session, this one's and another's on the same Mac.
+	req.Header.Set("Cookie", "theme=dark; psps_session_4376=the-web-token; app=1; psps_session_14376=another-token; psps_session=old")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +105,7 @@ func TestPspsCookiesAreKeptFromTheIsolation(t *testing.T) {
 	if string(body) != "hello" {
 		t.Fatalf("body %q", body)
 	}
-	if c := got.Get("Cookie"); c != "theme=dark; app=1" || strings.Contains(strings.Join(got.Values("Cookie"), ""), "the-web-token") {
+	if c := got.Get("Cookie"); c != "theme=dark; app=1" || strings.Contains(strings.Join(got.Values("Cookie"), ""), "token") {
 		t.Fatalf("the isolation got Cookie %q", got.Values("Cookie"))
 	}
 	if host != "localhost:5173" {
@@ -115,7 +117,7 @@ func TestPspsCookiesAreKeptFromTheIsolation(t *testing.T) {
 
 	// Only the held cookie: no Cookie header at all.
 	req, _ = http.NewRequest("GET", mac.URL, nil)
-	req.Header.Set("Cookie", "psps_session=the-web-token")
+	req.Header.Set("Cookie", "psps_session_4376=the-web-token")
 	resp, _ = http.DefaultClient.Do(req)
 	resp.Body.Close()
 	if _, ok := got["Cookie"]; ok {
