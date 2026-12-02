@@ -199,3 +199,26 @@ func TestParseScopes(t *testing.T) {
 		t.Fatal("a missing header means scopes do not apply")
 	}
 }
+
+func TestTheReleasesFamilyOpensReleasesAndAssetsOnly(t *testing.T) {
+	writes := []string{"releases"}
+	for _, c := range [][2]string{
+		{"POST", "releases"}, {"PATCH", "releases/7"}, {"POST", "releases/7/assets"},
+		{"PATCH", "releases/assets/9"}, {"DELETE", "releases/assets/9"},
+	} {
+		if _, r := apiStatus(t, Allowed(Env{}, "work", c[0], c[1])); !strings.Contains(r, "--api-write releases") {
+			t.Error(c, r)
+		}
+		if err := Allowed(Env{APIWrites: &writes}, "work", c[0], c[1]); err != nil {
+			t.Error(c, err)
+		}
+	}
+	for _, c := range [][2]string{{"DELETE", "releases/7"}, {"DELETE", "git/refs/tags/v1"}, {"POST", "releases/7/assets/x"}} {
+		if Allowed(Env{APIWrites: &writes}, "work", c[0], c[1]) == nil {
+			t.Error("allowed", c)
+		}
+	}
+	if !IsUpload("POST", "releases/7/assets") || IsUpload("GET", "releases/7/assets") || IsUpload("POST", "releases") {
+		t.Error("IsUpload")
+	}
+}

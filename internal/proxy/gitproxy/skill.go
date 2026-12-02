@@ -66,7 +66,7 @@ anonymously.
 
 %[3]s`
 
-const apiSection = `## GitHub API work (pull requests, reviews, comments)
+const apiSection = `## GitHub API work (pull requests, reviews, comments, releases)
 
 As with git, no token is stored here: GITHUB_API_URL points at a proxy that
 adds the credential on the way out, scoped to the same repositories as git
@@ -86,6 +86,17 @@ no Authorization header:
     # the actions family: dispatch, re-run or cancel a workflow
     curl -sS -X POST "$GITHUB_API_URL/repos/owner/repo/actions/workflows/deploy.yml/dispatches" \
       -d '{"ref": "main", "inputs": {}}'
+
+    # the releases family: make a release (its tag too), then attach a file.
+    # Upload through this proxy, not the upload_url GitHub answers with: that
+    # host has no credential from here.
+    curl -sS -X POST "$GITHUB_API_URL/repos/owner/repo/releases" \
+      -d '{"tag_name": "v1.2.0", "target_commitish": "<sha>", "name": "...", "body": "..."}'
+    curl -sS -X POST "$GITHUB_API_URL/repos/owner/repo/releases/<id>/assets?name=model.tar.gz" \
+      -H "Content-Type: application/gzip" --data-binary @model.tar.gz
+    # download an asset: follow the redirect to GitHub's storage
+    curl -sSL -H "Accept: application/octet-stream" \
+      "$GITHUB_API_URL/repos/owner/repo/releases/assets/<asset-id>" -o model.tar.gz
 
 Reads (GET) are open for every repository an exposed environment lists, and
 the proxy itself answers which those are, from the allowlist rather than

@@ -29,6 +29,10 @@ import (
 // characters, so this is headroom, not a limit anyone meets honestly.
 const MaxBody = 1 << 20
 
+// MaxUpload bounds a release asset, which streams through rather than being
+// buffered. GitHub's own cap is 2 GiB per asset.
+const MaxUpload = 2 << 30
+
 const number = `[0-9]+`
 
 // workflowID is a workflow's numeric id or its file name, deploy.yml.
@@ -66,6 +70,16 @@ var WriteFamilies = map[string][]route{
 	"merge": {
 		{"PUT", re(`pulls/` + number + `/merge`)},
 	},
+	// releases: create and edit a release (and so its tag), upload an asset
+	// to it and tidy that asset. Deleting a release, or its tag, stays out:
+	// what others download from vanishes.
+	"releases": {
+		{"POST", re(`releases`)},
+		{"PATCH", re(`releases/` + number)},
+		{"POST", re(uploadRoute)},
+		{"PATCH", re(`releases/assets/` + number)},
+		{"DELETE", re(`releases/assets/` + number)},
+	},
 	"actions": {
 		{"POST", re(`actions/workflows/` + workflowID + `/dispatches`)},
 		{"POST", re(`actions/runs/` + number + `/rerun`)},
@@ -74,6 +88,15 @@ var WriteFamilies = map[string][]route{
 		{"POST", re(`actions/runs/` + number + `/cancel`)},
 	},
 }
+
+// uploadRoute is the one write GitHub serves from uploads.github.com, not
+// the API host: a release asset, its bytes as the body.
+const uploadRoute = `releases/` + number + `/assets`
+
+var uploadRe = re(uploadRoute)
+
+// IsUpload says this write is a release asset upload.
+func IsUpload(method, tail string) bool { return method == "POST" && uploadRe.MatchString(tail) }
 
 func re(s string) *regexp.Regexp { return regexp.MustCompile(`\A` + s + `\z`) }
 
@@ -367,8 +390,23 @@ func (a apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(apiDeny(503, "%s", err))
 		return
 	}
-	var body []byte
-	if r.ContentLength != 0 {
+	upload := owner != "" && IsUpload(r.Method, tail)
+	var body io.Reader
+	var length int64
+	switch {
+	case upload:
+		// An asset is bytes, not JSON, and may be large: streamed through
+		// with the length it declared, never buffered.
+		if r.ContentLength <= 0 {
+			refuse(apiDeny(411, "an asset upload sends its bytes with a Content-Length (curl --data-binary @FILE)"))
+			return
+		}
+		if r.ContentLength > MaxUpload {
+			refuse(apiDeny(413, "the asset exceeds %d bytes", int64(MaxUpload)))
+			return
+		}
+		body, length = r.Body, r.ContentLength
+	case r.ContentLength != 0:
 		// JSON writes are small by GitHub's own caps; a body that will not
 		// say its length, or says a huge one, is refused rather than
 		// buffered on faith.
@@ -380,13 +418,18 @@ func (a apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(apiDeny(413, "the request body exceeds %d bytes", MaxBody))
 			return
 		}
-		if body, err = io.ReadAll(io.LimitReader(r.Body, MaxBody+1)); err != nil {
+		b, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
+		if err != nil {
 			refuse(apiDeny(400, "could not read the request body: %v", err))
 			return
 		}
+		body, length = bytes.NewReader(b), int64(len(b))
 	}
 
 	target := *in.apiUpstream
+	if upload {
+		target = *in.uploadUpstream
+	}
 	if owner == "" {
 		target.Path = "/" + tail
 	} else {
@@ -397,7 +440,7 @@ func (a apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	target.RawPath = ""
 	target.RawQuery = GuardQuery(rawQuery)
-	up, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(body))
+	up, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), body)
 	if err != nil {
 		refuse(apiDeny(400, "%v", err))
 		return
@@ -410,8 +453,11 @@ func (a apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if up.Header.Get("Accept") == "" {
 		up.Header.Set("Accept", "application/vnd.github+json")
 	}
-	up.ContentLength = int64(len(body))
-	if len(body) == 0 {
+	if upload && up.Header.Get("Content-Type") == "" {
+		up.Header.Set("Content-Type", "application/octet-stream")
+	}
+	up.ContentLength = length
+	if length == 0 {
 		up.Body = nil
 	}
 	resp, err := in.transport.RoundTrip(up)

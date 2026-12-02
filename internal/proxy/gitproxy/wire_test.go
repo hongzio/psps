@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -432,5 +433,50 @@ func TestTheListingIsTheAllowlist(t *testing.T) {
 	// A refusal of a repository no env lists says where to look.
 	if _, body, _ := h.do("GET", h.api+"/repos/acme/webapp", nil, nil); !strings.Contains(body, "GET /user/repos lists those that are") {
 		t.Fatal(body)
+	}
+}
+
+func releasesHarness(t *testing.T) (*harness, *wiretap) {
+	w := []string{"releases"}
+	h := newHarness(t, map[string]Env{"work": {Repos: []string{"acme-to/api"}, APIWrites: &w}})
+	uploads := &wiretap{}
+	srv := httptest.NewServer(uploads)
+	t.Cleanup(srv.Close)
+	h.in.uploadUpstream, _ = url.Parse(srv.URL)
+	return h, uploads
+}
+
+func TestAnAssetUploadGoesToTheUploadHostWithItsBytes(t *testing.T) {
+	h, uploads := releasesHarness(t)
+	asset := bytes.Repeat([]byte{0, 1, 2, 0xff}, MaxBody) // past the JSON cap: streamed, not refused
+	code, body, _ := h.do("POST", h.api+"/repos/acme-to/api/releases/7/assets?name=model.tar.gz",
+		map[string]string{"Content-Type": "application/gzip", "Authorization": "Bearer caller-junk"}, asset)
+	if code != 200 {
+		t.Fatal(code, body)
+	}
+	if len(h.tap.all()) != 0 {
+		t.Fatal("the upload went to the API host")
+	}
+	sent := uploads.all()[0]
+	if sent.Method != "POST" || sent.Path != "/repos/acme-to/api/releases/7/assets?name=model.tar.gz" ||
+		!bytes.Equal(sent.Body, asset) || sent.Header.Get("Content-Type") != "application/gzip" ||
+		sent.Header.Get("Authorization") != "Bearer real-gh-token" {
+		t.Fatalf("%s %s %d %v", sent.Method, sent.Path, len(sent.Body), sent.Header)
+	}
+}
+
+func TestCreatingAReleaseStaysOnTheAPIHost(t *testing.T) {
+	h, uploads := releasesHarness(t)
+	code, _, _ := h.do("POST", h.api+"/repos/acme-to/api/releases", nil, []byte(`{"tag_name": "v1"}`))
+	if code != 200 || len(h.tap.all()) != 1 || len(uploads.all()) != 0 {
+		t.Fatal(code)
+	}
+}
+
+func TestAnUploadWithoutTheFamilyNeverLeaves(t *testing.T) {
+	h := apiHarness(t)
+	code, body, _ := h.do("POST", h.api+"/repos/acme-to/api/releases/7/assets?name=x", nil, []byte("bytes"))
+	if code != 403 || !strings.Contains(body, `"releases"`) || len(h.tap.all()) != 0 {
+		t.Fatal(code, body)
 	}
 }

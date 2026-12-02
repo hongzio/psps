@@ -48,10 +48,10 @@ type Settings struct {
 func defaultSettings() Settings { return Settings{PublicReads: true, API: true} }
 
 type Service struct {
-	// GitUpstream and APIUpstream default to GitHub; tests point them at a
-	// local server.
-	GitUpstream, APIUpstream string
-	Transport                http.RoundTripper
+	// GitUpstream, APIUpstream and UploadUpstream default to GitHub; tests
+	// point them at a local server.
+	GitUpstream, APIUpstream, UploadUpstream string
+	Transport                                http.RoundTripper
 }
 
 func (Service) Name() string { return "git" }
@@ -218,6 +218,7 @@ func (Service) Managed() []string { return append([]string{GitConfig}, proxy.Ski
 func (s Service) New(h proxy.Host) proxy.Instance {
 	gitUp, _ := url.Parse(or(s.GitUpstream, "https://github.com"))
 	apiUp, _ := url.Parse(or(s.APIUpstream, "https://api.github.com"))
+	uploadUp, _ := url.Parse(or(s.UploadUpstream, "https://uploads.github.com"))
 	rt := s.Transport
 	if rt == nil {
 		rt = &http.Transport{
@@ -228,7 +229,7 @@ func (s Service) New(h proxy.Host) proxy.Instance {
 			IdleConnTimeout:       90 * time.Second,
 		}
 	}
-	in := &instance{h: h, gitUpstream: gitUp, apiUpstream: apiUp, transport: rt,
+	in := &instance{h: h, gitUpstream: gitUp, apiUpstream: apiUp, uploadUpstream: uploadUp, transport: rt,
 		buckets: &proxy.Buckets{PerMinute: 120, Burst: 30}, tokens: map[string]*TokenSource{}}
 	in.public = NewPublicRepos(gitUp, rt, func(m string) { in.logf("%s", m) })
 	in.gitSrv = &http.Server{Handler: gitHandler{in}, ReadHeaderTimeout: 30 * time.Second}
@@ -246,6 +247,7 @@ func or(a, b string) string {
 type instance struct {
 	h                        proxy.Host
 	gitUpstream, apiUpstream *url.URL
+	uploadUpstream           *url.URL
 	transport                http.RoundTripper
 	public                   Checker
 	buckets                  *proxy.Buckets
