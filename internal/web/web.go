@@ -120,12 +120,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "index.html")
 	})
-	mux.Handle("GET /assets/", files)
+	mux.Handle("GET /assets/", fonts(files))
 	mux.HandleFunc("GET /login", s.login)
 	mux.HandleFunc("POST /v1/session", s.session)
 	mux.HandleFunc("DELETE /v1/session", s.logout)
 	mux.Handle("/v1/", s.requireAuth(s.API))
 	return s.checkHost(secure(mux))
+}
+
+// fonts lets a browser keep a font: the embedded files carry no date to
+// revalidate against, and a font is large and never changes under its
+// name (a new one gets a new name).
+func fonts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".woff2") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func secure(next http.Handler) http.Handler {

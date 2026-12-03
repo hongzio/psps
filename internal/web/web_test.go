@@ -154,6 +154,13 @@ func TestHostCheckAndHeaders(t *testing.T) {
 	if w := do(h, "GET", "/assets/app.js", nil); w.Code != http.StatusOK {
 		t.Fatalf("app.js: %d", w.Code)
 	}
+	w = do(h, "GET", "/assets/hangul-mono.woff2", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("font: %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	if cc := do(h, "GET", "/assets/app.js", nil).Header().Get("Cache-Control"); cc != "" {
+		t.Fatalf("app.js Cache-Control = %q, want none", cc)
+	}
 }
 
 func TestLoginRedirectStaysLocal(t *testing.T) {

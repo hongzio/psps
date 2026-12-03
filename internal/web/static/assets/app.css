@@ -78,11 +78,18 @@
   --code: #1f1f26;
   --shadow: 0 6px 24px rgb(0 0 0 / 40%);
 }
+/* Textmode's Hangul: the monospace fonts have none, so each device would
+   fall back to a Korean font of its own. This one, a subset of D2Coding
+   (OFL, renamed as the license asks of a modified font), is the same on
+   all, and is fetched only by a page in Textmode that shows Hangul. */
+@font-face { font-family: "psps Hangul Mono"; font-weight: 400; font-display: swap; unicode-range: U+1100-11FF, U+3000-303F, U+3130-318F, U+A960-A97F, U+AC00-D7A3, U+D7B0-D7FF; src: url("hangul-mono.woff2") format("woff2"); }
+@font-face { font-family: "psps Hangul Mono"; font-weight: 700; font-display: swap; unicode-range: U+1100-11FF, U+3000-303F, U+3130-318F, U+A960-A97F, U+AC00-D7A3, U+D7B0-D7FF; src: url("hangul-mono-bold.woff2") format("woff2"); }
 /* Textmode: a blue text-mode screen, only ever picked. Its own colors come
    first, by name: the tokens are made of them, and the cyan title bar and
    the grey boxes (see "Textmode" at the end) take them again. */
 :root[data-theme="textmode"] {
   color-scheme: dark;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "psps Hangul Mono", monospace;
   --tm-blue: #0c2066; --tm-blue-hi: #0e2575; --tm-blue-lo: #0a1b58; --tm-ink: #05163f;
   --tm-cyan: #55eaff; --tm-frame: #7fe9ff; --tm-yellow: #ffe45c; --tm-white: #e8edff; --tm-grey: #c3c7d6;
   --bg: var(--tm-blue);
