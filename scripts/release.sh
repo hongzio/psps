@@ -36,6 +36,8 @@ mise run test </dev/null
 mise run shim
 GOOS=darwin GOARCH=arm64 mise exec -- go build -trimpath \
     -ldflags "-s -w -X github.com/hongzio/psps/internal/api.Version=$version" -o "$out/psps" ./cmd/psps
+# krun isolations' VMs run in psps itself, on the Hypervisor framework.
+codesign -f -s - --entitlements packaging/psps.entitlements "$out/psps"
 [ "$("$out/psps" version)" = "psps $version" ] || die "the build does not say it is $version"
 lipo "$out/psps" -verify_arch arm64 || die "the build is not arm64"
 tar -C "$out" -czf "$out/$name.tar.gz" psps

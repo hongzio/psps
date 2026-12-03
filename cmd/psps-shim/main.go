@@ -9,6 +9,9 @@
 //	                   an SSH server on stdio (see internal/tunnel)
 //	psps-shim sync     writes the files psps manages in the isolation, from
 //	                   a JSON request on stdin
+//	psps-shim vm-init  a krun isolation's main process: mounts its disks and
+//	                   serves commands on vsock, then runs serve
+//	psps-shim vm-build builds a krun isolation's image, in a VM of its own
 package main
 
 import (
@@ -43,7 +46,7 @@ var defaultRoot = func() string {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: psps-shim serve|client|probe|tunnel|sync|version [flags]")
+		fmt.Fprintln(os.Stderr, "usage: psps-shim serve|client|probe|tunnel|sync|vm-init|vm-build|version [flags]")
 		os.Exit(2)
 	}
 	var err error
@@ -58,6 +61,10 @@ func main() {
 		err = tunnelCmd(os.Args[2:])
 	case "sync":
 		err = syncCmd(os.Args[2:])
+	case "vm-init":
+		err = vmInit(os.Args[2:])
+	case "vm-build":
+		err = vmBuild(os.Args[2:])
 	case "version":
 		fmt.Println(shimproto.Version)
 	default:

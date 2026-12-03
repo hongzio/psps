@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hongzio/psps/internal/isolation"
 	"github.com/hongzio/psps/internal/pf"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -211,7 +212,8 @@ func (m *Manager) fenceNetworks(ctx context.Context) ([]pf.Network, error) {
 	}
 	var nets []pf.Network
 	for _, iso := range isos {
-		if iso.Fence == "off" || iso.Network == "" {
+		// A krun VM's fence is in its own network stack, not pf.
+		if iso.Fence == "off" || iso.Network == "" || isolation.IsKrun(iso.Container) {
 			continue
 		}
 		info, err := m.cli.NetworkInspect(ctx, iso.Network)
@@ -240,6 +242,12 @@ type fenceResult struct {
 func fenceFailed(why string) fenceResult { return fenceResult{why: why} }
 
 func (m *Manager) verifyFence(ctx context.Context, iso store.Isolation) fenceResult {
+	if isolation.IsKrun(iso.Container) {
+		// A krun VM reaches anything only through the user-mode network
+		// stack in its own process, which drops what the fence keeps out:
+		// there are no rules to wait for, only the measurement.
+		return m.measureFence(ctx, iso, "")
+	}
 	if iso.Network == "" {
 		return fenceFailed(fmt.Sprintf("it is on the shared default network; run `psps iso upgrade %s` to move it onto its own fenced network", iso.Name))
 	}
@@ -402,6 +410,10 @@ func (m *Manager) measureFence(ctx context.Context, iso store.Isolation, bridge 
 		dns := "DNS works"
 		if res.Resolve != "ok" {
 			dns = "DNS failed too: " + res.Resolve
+		}
+		if isolation.IsKrun(iso.Container) {
+			r.ok, r.why = true, fmt.Sprintf("verified, but the isolation has no internet: %s; %s", strings.Join(tried, ", "), dns)
+			break
 		}
 		r.ok, r.why = true, fmt.Sprintf("verified, but the isolation has no internet: %s; %s. If the Mac itself is online, its NAT for this network "+
 			"(macOS InternetSharing) is not passing traffic: `container system stop && container system start` brings it back, restarting every isolation", strings.Join(tried, ", "), dns)

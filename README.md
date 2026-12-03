@@ -50,10 +50,10 @@ full-time dispatcher.
 
 ```sh
 brew trust hongzio/tap && brew tap hongzio/tap
-brew install psps                 # brings Apple's container runtime with it
-sudo psps pf install              # once: the network fence helper
+brew install psps                 # brings libkrun with it
+sudo psps pf install              # once: the network fence helper (container isolations)
 
-psps iso create dev               # a fenced Linux VM for your agents
+psps iso create dev --runtime krun   # a fenced Linux VM for your agents
 psps iso login dev claude         # and codex; also from the web, even on a phone
 psps agent new --iso dev --kind claude "write a tiny HTTP server in Go, with tests"
 psps agent new --iso dev --kind codex  "review what the other agent writes"
@@ -302,7 +302,7 @@ no one approving each step, inside a box that holds even if it misbehaves:
 
 | | |
 |---|---|
-| 📦 **A VM per isolation** | Apple's `container` gives each isolation its own lightweight Linux VM. It doesn't see your files unless you share a folder, read-only by default |
+| 📦 **A VM per isolation** | Each isolation gets its own lightweight Linux VM: from libkrun, run by psps itself (`--runtime krun`, which gives the memory a VM frees back to the Mac), or from Apple's `container` (install it yourself). It doesn't see your files unless you share a folder, read-only by default |
 | 🧱 **A measured fence** | pf walls each isolation off the Mac and the LAN over IPv4 and IPv6. **The daemon tests the fence from inside** against every address your Mac has, and agents take no turns until the test passes |
 | 🔑 **Credentials it can use but never read** | git, AWS, Postgres, Slack, Notion, Linear and more go through proxies on the Mac. Each proxy adds your credential and checks the request against an allowlist, so the agent never sees the token. On disk the credentials are encrypted |
 | 🙋 **Approvals if you want them** | `never` · `auto` (a reviewer model checks each action) · `ask` · `default`, set per agent at any time |
@@ -400,7 +400,12 @@ fetches one from a public GitHub repository instead.
 
 ## The fine print
 
-- **Apple silicon Macs only.** psps is built on Apple's `container`.
+- **Apple silicon Macs only.** psps runs its VMs on the Hypervisor framework,
+  through libkrun or Apple's `container`.
+- **A `container` VM keeps the memory it has touched.** Its guest frees
+  pages, but the Mac never gets them back until the VM stops: give
+  container isolations less than the Mac has in all. A krun VM gives back
+  what its guest frees.
 - **The CLI's own login lives in the VM.** Service credentials stay on the
   Mac, but Claude's account token or Codex's login is in the isolation,
   where the CLI needs it.

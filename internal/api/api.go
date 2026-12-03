@@ -30,6 +30,8 @@ type Isolation struct {
 	store.Isolation
 	EnvKeys []string `json:"env_keys,omitempty"`
 	State   string   `json:"state"`
+	// Runtime is what runs its VM: "container" (Apple's) or "krun".
+	Runtime string `json:"runtime"`
 	// FenceState is "verified", "off", or why agents cannot start.
 	FenceState string `json:"fence_state"`
 	// Health, for a running isolation, is HealthMemoryFull or HealthStuck
@@ -59,6 +61,9 @@ type CreateIsolation struct {
 	Swap string `json:"swap,omitempty"`
 	// Fence is "on" (default) or "off".
 	Fence string `json:"fence,omitempty"`
+	// Runtime is what runs the VM: "container" (Apple's; the default) or
+	// "krun" (libkrun, run by psps).
+	Runtime string `json:"runtime,omitempty"`
 }
 
 // UpdateIsolation renames an isolation or resizes its VM; what it leaves out

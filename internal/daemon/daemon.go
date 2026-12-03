@@ -45,11 +45,11 @@ func Run(ctx context.Context, p paths.Paths, logger *log.Logger) error {
 	if err != nil {
 		return err
 	}
-	cli, err := isolation.FindCLI()
-	if err != nil {
-		return err
-	}
+	cli := isolation.FindCLI(p.Data)
 	cli.DNS = settings.DNS
+	if !cli.ContainerInstalled() {
+		logger.Printf("Apple's container is not installed: only krun isolations run")
+	}
 	st, err := store.Open(p.DB())
 	if err != nil {
 		return err

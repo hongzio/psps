@@ -24,6 +24,9 @@ const vmProcess = "com.apple.Virtualization.VirtualMachine"
 // It returns the processes it killed, none when the container was not
 // running.
 func (c CLI) Kill(ctx context.Context, name string) ([]int, error) {
+	if IsKrun(name) {
+		return c.Krun.kill(name), nil
+	}
 	out, err := exec.CommandContext(ctx, "ps", "-axww", "-o", "pid=,command=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing processes: %w", err)

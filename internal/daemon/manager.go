@@ -51,8 +51,8 @@ type Containers interface {
 	Remove(ctx context.Context, name string) error
 	VolumeRemove(ctx context.Context, name string) error
 	ImageExists(ctx context.Context, ref string) bool
-	EnsureImage(ctx context.Context, progress io.Writer) (string, error)
-	Create(ctx context.Context, container, image string, cpus int, memory string, swap bool, network string, mounts []isolation.Mount) error
+	EnsureImage(ctx context.Context, runtime string, progress io.Writer) (string, error)
+	Create(ctx context.Context, spec isolation.Spec) error
 	Mounts(ctx context.Context, container string) ([]isolation.Mount, error)
 	RunAsAgent(ctx context.Context, container string, argv ...string) (string, error)
 	RunAsRoot(ctx context.Context, container string, argv ...string) (string, error)
@@ -86,6 +86,20 @@ type Containers interface {
 	// Answers asks a container's VM how it is without the lock every
 	// command run in a container waits on (gate.go).
 	Answers(ctx context.Context, container string) error
+	// RuntimeAvailable says why isolations of a runtime cannot run here,
+	// or nil.
+	RuntimeAvailable(runtime string) error
+}
+
+// specOf is iso's VM as Create makes it, with the Mac's folders mounts.
+func specOf(iso store.Isolation, mounts []isolation.Mount) isolation.Spec {
+	return isolation.Spec{Container: iso.Container, Image: iso.Image, CPUs: iso.CPUs, Memory: iso.Memory,
+		Swap: iso.Swap != "", Network: iso.Network, Fence: iso.Fence != "off", Mounts: mounts}
+}
+
+// runtimeAvailable says why isolations of rt cannot be made here.
+func (m *Manager) runtimeAvailable(rt string) error {
+	return m.cli.RuntimeAvailable(rt)
 }
 
 // Fence is the root helper that keeps isolation networks off the Mac and its
@@ -260,7 +274,8 @@ func (m *Manager) Reconcile() error {
 	if !m.cli.SystemRunning(m.ctx) {
 		m.log.Printf("container system is not running; starting it")
 		if err := m.cli.SystemStart(m.ctx); err != nil {
-			return err
+			// Only container's isolations need it; krun's run without.
+			m.log.Printf("container system: %v", err)
 		}
 	}
 	agents, err := m.store.Agents()
@@ -511,7 +526,7 @@ func (m *Manager) ensureIsolation(ctx context.Context, id string) (*shim.Client,
 	case "missing":
 		m.log.Printf("isolation %s: container is gone; recreating it from its volumes", rec.Name)
 		if !m.cli.ImageExists(ctx, rec.Image) {
-			image, err := m.cli.EnsureImage(ctx, nil)
+			image, err := m.cli.EnsureImage(ctx, isolation.RuntimeOf(rec.Container), nil)
 			if err != nil {
 				return nil, err
 			}
@@ -520,13 +535,13 @@ func (m *Manager) ensureIsolation(ctx context.Context, id string) (*shim.Client,
 		}
 		mounts, missing := m.mountsFor(rec.ID)
 		m.logMissing(rec.Name, missing)
-		err := m.cli.Create(ctx, rec.Container, rec.Image, rec.CPUs, rec.Memory, rec.Swap != "", rec.Network, mounts)
+		err := m.cli.Create(ctx, specOf(rec, mounts))
 		if err != nil && len(mounts) > 0 {
 			// One that cannot start with its shares starts without them
 			// rather than not at all; its skill says they are not there.
 			m.log.Printf("isolation %s: does not start with its shared folders (%v); starting it without them", rec.Name, err)
 			m.cli.Remove(ctx, rec.Container)
-			err = m.cli.Create(ctx, rec.Container, rec.Image, rec.CPUs, rec.Memory, rec.Swap != "", rec.Network, nil)
+			err = m.cli.Create(ctx, specOf(rec, nil))
 		}
 		if err != nil {
 			return nil, err
@@ -580,6 +595,7 @@ func (m *Manager) Isolations(ctx context.Context) ([]api.Isolation, error) {
 		}
 		sort.Strings(v.EnvKeys)
 		v.State, _ = m.cli.State(ctx, iso.Container)
+		v.Runtime = isolation.RuntimeOf(iso.Container)
 		v.Proxies = m.tunnelStatus(iso.ID)
 		v.Accounts = m.accountsOf(iso.ID)
 		_, v.FenceState = m.fenceOK(iso.ID)
@@ -616,7 +632,8 @@ func (m *Manager) newIsolationID(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if state == "missing" {
+		kstate, _ := m.cli.State(ctx, isolation.KrunName(id))
+		if state == "missing" && kstate == "missing" {
 			return id, nil
 		}
 	}
@@ -644,10 +661,27 @@ func (m *Manager) CreateIsolation(ctx context.Context, req api.CreateIsolation, 
 	default:
 		return store.Isolation{}, badRequest(fmt.Errorf("fence must be on or off, not %q", fence))
 	}
-	// Its agents would never start, and that is found minutes later, once
-	// the image is built: refused now, before anything is made.
-	if fence == "on" && (m.fence == nil || !m.fence.Installed()) {
-		return store.Isolation{}, httpError{http.StatusConflict, fmt.Errorf("%w, or create the isolation with the fence off", pf.ErrNotInstalled)}
+	rt := req.Runtime
+	if rt == "" {
+		rt = isolation.RuntimeContainer
+	}
+	switch rt {
+	case isolation.RuntimeContainer:
+		if err := m.runtimeAvailable(rt); err != nil {
+			return store.Isolation{}, httpError{http.StatusConflict, err}
+		}
+		// Its agents would never start, and that is found minutes later,
+		// once the image is built: refused now, before anything is made.
+		// A krun VM's fence is its own, with no helper to install.
+		if fence == "on" && (m.fence == nil || !m.fence.Installed()) {
+			return store.Isolation{}, httpError{http.StatusConflict, fmt.Errorf("%w, or create the isolation with the fence off", pf.ErrNotInstalled)}
+		}
+	case isolation.RuntimeKrun:
+		if err := m.runtimeAvailable(rt); err != nil {
+			return store.Isolation{}, httpError{http.StatusConflict, err}
+		}
+	default:
+		return store.Isolation{}, badRequest(fmt.Errorf("runtime must be container or krun, not %q", rt))
 	}
 	// Said in the log, since nobody may be waiting for the answer: it can
 	// take minutes when the image is built first.
@@ -666,14 +700,18 @@ func (m *Manager) CreateIsolation(ctx context.Context, req api.CreateIsolation, 
 	if err != nil {
 		return store.Isolation{}, err
 	}
-	image, err := m.cli.EnsureImage(ctx, progress)
+	image, err := m.cli.EnsureImage(ctx, rt, progress)
 	if err != nil {
 		return store.Isolation{}, err
 	}
-	iso = store.Isolation{ID: id, Name: req.Name, Container: isolation.ContainerName(id), Image: image, CPUs: req.CPUs,
-		Memory: req.Memory, Swap: swap, Network: isolation.NetworkName(isolation.ContainerName(id)), Fence: fence, Env: map[string]string{}, CreatedAt: time.Now().UTC()}
+	container := isolation.ContainerName(id)
+	if rt == isolation.RuntimeKrun {
+		container = isolation.KrunName(id)
+	}
+	iso = store.Isolation{ID: id, Name: req.Name, Container: container, Image: image, CPUs: req.CPUs,
+		Memory: req.Memory, Swap: swap, Network: isolation.NetworkName(container), Fence: fence, Env: map[string]string{}, CreatedAt: time.Now().UTC()}
 	// A new isolation has no shares yet.
-	if err := m.cli.Create(ctx, iso.Container, image, req.CPUs, req.Memory, iso.Swap != "", iso.Network, nil); err != nil {
+	if err := m.cli.Create(ctx, specOf(iso, nil)); err != nil {
 		return store.Isolation{}, err
 	}
 	if err := m.store.PutIsolation(iso); err != nil {
@@ -694,7 +732,7 @@ func (m *Manager) UpgradeIsolation(ctx context.Context, name string, progress io
 	if err != nil {
 		return iso, err
 	}
-	image, err := m.cli.EnsureImage(ctx, progress)
+	image, err := m.cli.EnsureImage(ctx, isolation.RuntimeOf(iso.Container), progress)
 	if err != nil {
 		return iso, err
 	}
@@ -714,7 +752,7 @@ func (m *Manager) UpgradeIsolation(ctx context.Context, name string, progress io
 	if err == nil {
 		mounts, missing := m.mountsFor(iso.ID)
 		m.logMissing(iso.Name, missing)
-		err = m.cli.Create(ctx, iso.Container, image, iso.CPUs, iso.Memory, iso.Swap != "", iso.Network, mounts)
+		err = m.cli.Create(ctx, specOf(iso, mounts))
 	}
 	st.replaced()
 	st.mu.Unlock()
@@ -839,7 +877,7 @@ func (m *Manager) resizeIsolation(ctx context.Context, id string, cpus int, memo
 	st := m.isoLock(id)
 	st.mu.Lock()
 	if !m.cli.ImageExists(ctx, iso.Image) {
-		image, err := m.cli.EnsureImage(ctx, nil)
+		image, err := m.cli.EnsureImage(ctx, isolation.RuntimeOf(iso.Container), nil)
 		if err != nil {
 			st.mu.Unlock()
 			return err
@@ -852,11 +890,11 @@ func (m *Manager) resizeIsolation(ctx context.Context, id string, cpus int, memo
 	m.killIfStuck(ctx, iso)
 	err = m.cli.Remove(ctx, iso.Container)
 	if err == nil {
-		if err = m.cli.Create(ctx, iso.Container, iso.Image, cpus, memory, swap != "", iso.Network, mounts); err == nil {
+		if err = m.cli.Create(ctx, specOf(iso, mounts)); err == nil {
 			err = m.store.PutIsolation(iso)
 		} else {
 			m.cli.Remove(ctx, iso.Container)
-			if berr := m.cli.Create(ctx, was.Container, was.Image, was.CPUs, was.Memory, was.Swap != "", was.Network, mounts); berr != nil {
+			if berr := m.cli.Create(ctx, specOf(was, mounts)); berr != nil {
 				err = fmt.Errorf("%w; putting it back at its old size failed too: %v", err, berr)
 			} else {
 				m.store.PutIsolation(was)

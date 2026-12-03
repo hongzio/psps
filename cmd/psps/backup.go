@@ -74,13 +74,15 @@ func restoreCmd(p paths.Paths, args []string) error {
 	if err != nil {
 		return err
 	}
-	cli, err := isolation.FindCLI()
-	if err != nil {
-		fmt.Printf("could not check the isolations' volumes: %v\n", err)
-	} else {
+	cli := isolation.FindCLI(p.Data)
+	{
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		for _, iso := range isos {
+			if err := cli.RuntimeAvailable(isolation.RuntimeOf(iso.Container)); err != nil {
+				fmt.Printf("  isolation %s: could not check its volumes: %v\n", iso.Name, err)
+				continue
+			}
 			for _, v := range []string{isolation.HomeVolume(iso.Container), isolation.StateVolume(iso.Container)} {
 				if !cli.VolumeExists(ctx, v) {
 					fmt.Printf("  isolation %s: volume %s is missing; it starts empty\n", iso.Name, v)

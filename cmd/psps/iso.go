@@ -40,16 +40,27 @@ func isoCmd(p paths.Paths, args []string) error {
 		memory := fs.String("memory", "4G", "memory for the container")
 		swap := fs.String("swap", "", "a swap file for the VM, like 8G (empty or 0: none)")
 		fence := fs.String("fence", "on", "on: agents start only behind a verified network fence; off: let it reach the Mac and LAN")
+		runtime := fs.String("runtime", isolation.RuntimeContainer, "what runs the VM: container (Apple's) or krun (libkrun, run by psps; gives freed memory back to the Mac)")
 		pos := parse(fs, args[1:])
 		if len(pos) != 1 {
-			return errors.New("usage: psps iso create NAME [--cpus N] [--memory 4G] [--swap 8G] [--fence off]")
+			return errors.New("usage: psps iso create NAME [--runtime container|krun] [--cpus N] [--memory 4G] [--swap 8G] [--fence off]")
+		}
+		if *runtime == isolation.RuntimeContainer && isolation.FindContainer() == "" {
+			fmt.Fprintln(os.Stderr, "warning: Apple's container is not installed, so a container isolation cannot run.")
+			fmt.Fprintln(os.Stderr, "  install it:  brew install container && container system start")
+			fmt.Fprintln(os.Stderr, "  or use krun: psps iso create "+pos[0]+" --runtime krun")
+			return exitCode(1)
 		}
 		fmt.Println("creating isolation", pos[0], "(the first one builds the base image; that takes a few minutes)")
-		iso, err := c.CreateIsolation(ctx, api.CreateIsolation{Name: pos[0], CPUs: *cpus, Memory: *memory, Swap: *swap, Fence: *fence})
+		iso, err := c.CreateIsolation(ctx, api.CreateIsolation{Name: pos[0], CPUs: *cpus, Memory: *memory, Swap: *swap, Fence: *fence, Runtime: *runtime})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("isolation %s is up (container %s, network %s, image %s)\n", iso.Name, iso.Container, iso.Network, iso.Image)
+		if isolation.IsKrun(iso.Container) {
+			fmt.Printf("isolation %s is up (krun VM %s, image %s)\n", iso.Name, iso.Container, iso.Image)
+		} else {
+			fmt.Printf("isolation %s is up (container %s, network %s, image %s)\n", iso.Name, iso.Container, iso.Network, iso.Image)
+		}
 		fmt.Printf("log the agents in:  psps iso login %s claude   /   psps iso login %s codex\n", iso.Name, iso.Name)
 		if v, err := c.Isolation(ctx, iso.Name); err == nil && v.FenceState != "verified" && v.FenceState != "off" {
 			fmt.Println("network fence:", v.FenceState)
@@ -62,7 +73,7 @@ func isoCmd(p paths.Paths, args []string) error {
 			return err
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tSTATE\tFENCE\tPROXIES\tSIZE\tCONTAINER\tIMAGE\tENV")
+		fmt.Fprintln(tw, "NAME\tSTATE\tRUNTIME\tFENCE\tPROXIES\tSIZE\tCONTAINER\tIMAGE\tENV")
 		short := func(s string) string {
 			if r := []rune(s); len(r) > 60 {
 				return string(r[:59]) + "…"
@@ -74,7 +85,7 @@ func isoCmd(p paths.Paths, args []string) error {
 			if iso.Health != "" {
 				state = iso.Health + " (" + iso.HealthDetail + ")"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", iso.Name, state, short(iso.FenceState), short(iso.Proxies), size(iso.CPUs, iso.Memory, iso.Swap), iso.Container, iso.Image, strings.Join(iso.EnvKeys, ","))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", iso.Name, state, orDash(iso.Runtime), short(iso.FenceState), short(iso.Proxies), size(iso.CPUs, iso.Memory, iso.Swap), iso.Container, iso.Image, strings.Join(iso.EnvKeys, ","))
 		}
 		return tw.Flush()
 
@@ -466,11 +477,11 @@ func size(cpus int, memory, swap string) string {
 }
 
 // interactive builds argv in the isolation as the agent user, for this
-// terminal. It talks to `container` directly: a shell is between the user
-// and the isolation.
+// terminal. It talks to the isolation's runtime directly: a shell is
+// between the user and the isolation.
 func interactive(ctx context.Context, container string, argv []string) (*exec.Cmd, error) {
-	cli, err := isolation.FindCLI()
-	if err != nil {
+	cli := isolation.FindCLI(paths.Default().Data)
+	if err := cli.RuntimeAvailable(isolation.RuntimeOf(container)); err != nil {
 		return nil, err
 	}
 	return cli.Exec(ctx, container, isolation.ExecOpts{Interactive: true, TTY: true, User: isolation.AgentUser,

@@ -71,8 +71,14 @@ func ImageTag() (string, error) {
 	return "psps-base:" + hex.EncodeToString(h.Sum(nil))[:12], nil
 }
 
-// EnsureImage builds the base image unless it already exists.
-func (c CLI) EnsureImage(ctx context.Context, progress io.Writer) (string, error) {
+// EnsureImage builds the base image of runtime unless it already exists.
+func (c CLI) EnsureImage(ctx context.Context, runtime string, progress io.Writer) (string, error) {
+	if runtime == RuntimeKrun {
+		return c.Krun.ensureImage(ctx, c.DNS, progress)
+	}
+	if c.Bin == "" {
+		return "", errNoContainer
+	}
 	tag, err := ImageTag()
 	if err != nil {
 		return "", err
@@ -103,12 +109,29 @@ func NetworkName(container string) string { return container + "-net" }
 func HomeVolume(container string) string  { return container + "-home" }
 func StateVolume(container string) string { return container + "-state" }
 
+// Spec is an isolation's VM as Create makes it.
+type Spec struct {
+	Container string  `json:"container"`
+	Image     string  `json:"image"`
+	CPUs      int     `json:"cpus,omitempty"`
+	Memory    string  `json:"memory,omitempty"`
+	Swap      bool    `json:"swap,omitempty"`
+	Network   string  `json:"network,omitempty"`
+	Fence     bool    `json:"fence"`
+	Mounts    []Mount `json:"mounts,omitempty"`
+}
+
 // Create starts container afresh for its isolation. Its
 // volumes are created if missing and reused if present, which is how a
 // container is recreated without losing agents' sessions and workspaces.
 // A container that may have swap gets CAP_SYS_ADMIN, which swapon needs:
-// container has no option for swap, so root makes a swap file.
-func (c CLI) Create(ctx context.Context, container, image string, cpus int, memory string, swap bool, network string, mounts []Mount) error {
+// container has no option for swap, so root makes a swap file. A krun VM's
+// root has every capability, and its fence is its own (krun.Config).
+func (c CLI) Create(ctx context.Context, s Spec) error {
+	if IsKrun(s.Container) {
+		return c.Krun.create(ctx, s, c.DNS)
+	}
+	container, image, cpus, memory, swap, network, mounts := s.Container, s.Image, s.CPUs, s.Memory, s.Swap, s.Network, s.Mounts
 	for _, v := range []string{HomeVolume(container), StateVolume(container)} {
 		if err := c.VolumeEnsure(ctx, v); err != nil {
 			return err

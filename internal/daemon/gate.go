@@ -136,9 +136,9 @@ func (g *gatedCLI) Remove(ctx context.Context, name string) error {
 	return g.Containers.Remove(ctx, name)
 }
 
-func (g *gatedCLI) Create(ctx context.Context, container, image string, cpus int, memory string, swap bool, network string, mounts []isolation.Mount) error {
-	g.forget(container)
-	return g.Containers.Create(ctx, container, image, cpus, memory, swap, network, mounts)
+func (g *gatedCLI) Create(ctx context.Context, spec isolation.Spec) error {
+	g.forget(spec.Container)
+	return g.Containers.Create(ctx, spec)
 }
 
 func (g *gatedCLI) Kill(ctx context.Context, container string) ([]int, error) {

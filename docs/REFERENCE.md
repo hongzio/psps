@@ -10,7 +10,8 @@ On an Apple silicon Mac:
 ```sh
 brew trust hongzio/tap   # Homebrew 7 loads no third-party tap it does not trust
 brew tap hongzio/tap
-brew install psps        # the release's binary; brings Apple's container
+brew install psps        # the release's binary; brings libkrun
+brew install container   # only for container isolations (--runtime container)
 ```
 
 `brew upgrade psps` is all an upgrade takes: the next psps command moves the
@@ -494,6 +495,37 @@ one to ask, so it does not.
   given. Taking it away (`--clear`, or empty) frees it, and the agent goes
   by its key. The key stays random: a deleted agent's workspace stays
   unless purged, and an ID that came back would find it.
+
+## Runtimes: krun and container
+
+An isolation's VM is run by one of two runtimes, picked when it is made and
+kept for good (`psps iso create NAME --runtime krun|container`, the web's and
+the TUI's Runtime; `psps iso ls` shows it):
+
+- **container** is Apple's `container`, which psps drives as before. It no
+  longer comes with psps: `brew install container && container system start`.
+  Asked for one while it is missing, `psps iso create` says so and makes
+  nothing. Its VMs never give the Mac back memory their guest has used and
+  freed, so a VM holds all it has ever touched until it stops; and one VM
+  that stops answering holds up every other's commands (see Kill).
+- **krun** is libkrun (`brew install libkrun`, which psps brings), run by
+  psps itself: each VM is one `psps krun run` process, which is why psps is
+  signed to use the Hypervisor framework. The memory its guest frees goes
+  back to the Mac (free page reporting), so an idle VM shrinks. Its network
+  is a user-mode stack in that same process, which reaches the internet as
+  any program on the Mac does, and with the fence on drops what goes to
+  the Mac's own addresses or any range that is not the internet, as pf does
+  for a container: no helper, nothing to install. The daemon measures it
+  the same way. Commands run through `psps krun exec`, a vsock socket into
+  the VM, where `container exec` runs a container's; a VM that does not
+  answer holds up only its own. Its disks are sparse files in
+  `~/.local/share/psps/krun` (the root an APFS clone of the image, the
+  volumes made on first boot), and its image is built without docker:
+  the base image's layers pulled, then the Dockerfile's steps run in a VM
+  of their own.
+
+Both run the same image, the same shim and the same agents, and everything
+else (proxies, forwards, jobs, shares) is the same for both.
 
 ## Network fence
 

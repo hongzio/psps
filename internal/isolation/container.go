@@ -1,6 +1,7 @@
-// Package isolation drives Apple's `container` CLI: one VM-backed container
-// per isolation, its durable volumes, and the exec channel the daemon uses to
-// reach the shim inside without any IP route to the host.
+// Package isolation runs isolations: one VM each, by Apple's `container`
+// CLI or by psps itself on libkrun (krun.go), with its durable volumes and
+// the exec channel the daemon uses to reach the shim inside without any IP
+// route to the host.
 package isolation
 
 import (
@@ -10,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -67,11 +70,17 @@ func shimCmd(args ...string) []string {
 // which reads them there. Run as root; it changes nothing in any other.
 const EtcLink = `[ -e /etc/psps ] || [ ! -d /etc/gero ] || ln -s gero /etc/psps`
 
+// CLI runs isolations by either runtime: an isolation's container name
+// says which (RuntimeOf).
 type CLI struct {
+	// Bin is container's CLI; "" when it is not installed, and then only
+	// krun isolations run.
 	Bin string
 	// DNS are the nameservers containers and image builds resolve through;
-	// none is container's own, the network's gateway.
-	DNS []string
+	// none is container's own, the network's gateway (krun's, the Mac's
+	// resolver).
+	DNS  []string
+	Krun Krun
 }
 
 func (c CLI) dnsArgs() []string {
@@ -82,21 +91,48 @@ func (c CLI) dnsArgs() []string {
 	return args
 }
 
-// FindCLI locates `container`. launchd starts the daemon with a PATH that has
+// FindCLI locates `container`, which need not be installed, and krun's
+// directory under dataDir. launchd starts the daemon with a PATH that has
 // no Homebrew in it, so the usual install locations are checked explicitly.
-func FindCLI() (CLI, error) {
+func FindCLI(dataDir string) CLI {
+	self, _ := os.Executable()
+	c := CLI{Bin: FindContainer(), Krun: Krun{Dir: filepath.Join(dataDir, "krun"), Self: self}}
+	return c
+}
+
+// FindContainer is the path of Apple's container CLI, or "".
+func FindContainer() string {
 	if p, err := exec.LookPath("container"); err == nil {
-		return CLI{Bin: p}, nil
+		return p
 	}
 	for _, p := range []string{"/opt/homebrew/bin/container", "/usr/local/bin/container"} {
 		if _, err := os.Stat(p); err == nil {
-			return CLI{Bin: p}, nil
+			return p
 		}
 	}
-	return CLI{}, errors.New("apple `container` CLI not found; install it with `brew install container`")
+	return ""
+}
+
+// ContainerInstalled is whether container isolations can run here.
+func (c CLI) ContainerInstalled() bool { return c.Bin != "" }
+
+// RuntimeAvailable says why isolations of runtime cannot run here, or nil.
+func (c CLI) RuntimeAvailable(runtime string) error {
+	switch runtime {
+	case RuntimeKrun:
+		return c.Krun.available()
+	case RuntimeContainer:
+		if c.Bin == "" {
+			return errNoContainer
+		}
+	}
+	return nil
 }
 
 func (c CLI) run(ctx context.Context, args ...string) (string, error) {
+	if c.Bin == "" {
+		return "", errNoContainer
+	}
 	cmd := exec.CommandContext(ctx, c.Bin, args...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -108,7 +144,12 @@ func (c CLI) run(ctx context.Context, args ...string) (string, error) {
 	return s, nil
 }
 
+// SystemRunning is whether container's system is up; without container
+// there is none to start.
 func (c CLI) SystemRunning(ctx context.Context) bool {
+	if c.Bin == "" {
+		return true
+	}
 	_, err := c.run(ctx, "system", "status")
 	return err == nil
 }
@@ -122,6 +163,13 @@ func (c CLI) SystemStart(ctx context.Context) error {
 
 // State is "running", "stopped", or "missing".
 func (c CLI) State(ctx context.Context, name string) (string, error) {
+	if IsKrun(name) {
+		return c.Krun.state(name), nil
+	}
+	if c.Bin == "" {
+		// No container, so none of its containers.
+		return "missing", nil
+	}
 	out, err := c.run(ctx, "inspect", name)
 	if err != nil {
 		if strings.Contains(out, "not found") {
@@ -151,6 +199,9 @@ type Mount struct {
 // Mounts are the directories of the Mac's a container was started with,
 // as container reports them; its volumes are not among them.
 func (c CLI) Mounts(ctx context.Context, name string) ([]Mount, error) {
+	if IsKrun(name) {
+		return c.Krun.mounts(name)
+	}
 	out, err := c.run(ctx, "inspect", name)
 	if err != nil {
 		return nil, err
@@ -186,16 +237,26 @@ func parseMounts(inspect string) ([]Mount, error) {
 // reaches the VM without the lock container starts every exec under, so a
 // VM that does not answer it is not one waiting behind another's.
 func (c CLI) Answers(ctx context.Context, name string) error {
+	if IsKrun(name) {
+		return c.Krun.answers(ctx, name)
+	}
 	_, err := c.run(ctx, "stats", "--no-stream", name)
 	return err
 }
 
 func (c CLI) Start(ctx context.Context, name string) error {
+	if IsKrun(name) {
+		return c.Krun.start(ctx, name)
+	}
 	_, err := c.run(ctx, "start", name)
 	return err
 }
 
 func (c CLI) Stop(ctx context.Context, name string) error {
+	if IsKrun(name) {
+		c.Krun.stop(name, 10*time.Second)
+		return nil
+	}
 	_, err := c.run(ctx, "stop", name)
 	return err
 }
@@ -203,6 +264,12 @@ func (c CLI) Stop(ctx context.Context, name string) error {
 // Remove stops the container first, so the shim gets SIGTERM and agents log
 // real exits, then deletes it.
 func (c CLI) Remove(ctx context.Context, name string) error {
+	if IsKrun(name) {
+		return c.Krun.remove(name)
+	}
+	if c.Bin == "" {
+		return nil
+	}
 	c.run(ctx, "stop", "-t", "10", name)
 	out, err := c.run(ctx, "rm", "-f", name)
 	if err != nil && strings.Contains(out, "not found") {
@@ -212,16 +279,26 @@ func (c CLI) Remove(ctx context.Context, name string) error {
 }
 
 func (c CLI) ImageExists(ctx context.Context, ref string) bool {
+	if strings.HasPrefix(ref, krunImagePrefix) {
+		return c.Krun.imageExists(ref)
+	}
 	_, err := c.run(ctx, "image", "inspect", ref)
 	return err == nil
 }
 
 func (c CLI) VolumeExists(ctx context.Context, name string) bool {
+	if IsKrun(name) {
+		_, err := os.Stat(c.Krun.volume(name))
+		return err == nil
+	}
 	_, err := c.run(ctx, "volume", "inspect", name)
 	return err == nil
 }
 
 func (c CLI) VolumeEnsure(ctx context.Context, name string) error {
+	if IsKrun(name) {
+		return c.Krun.volumeEnsure(name)
+	}
 	if c.VolumeExists(ctx, name) {
 		return nil
 	}
@@ -230,11 +307,21 @@ func (c CLI) VolumeEnsure(ctx context.Context, name string) error {
 }
 
 func (c CLI) VolumeRemove(ctx context.Context, name string) error {
+	if IsKrun(name) {
+		err := os.Remove(c.Krun.volume(name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	_, err := c.run(ctx, "volume", "rm", name)
 	return err
 }
 
 func (c CLI) Build(ctx context.Context, tag, dir string, progress io.Writer) error {
+	if c.Bin == "" {
+		return errNoContainer
+	}
 	args := append([]string{"build", "--progress", "plain"}, c.dnsArgs()...)
 	cmd := exec.CommandContext(ctx, c.Bin, append(args, "-t", tag, dir)...)
 	var tail bytes.Buffer
@@ -319,6 +406,9 @@ type NetworkInfo struct {
 }
 
 func (c CLI) NetworkInspect(ctx context.Context, name string) (NetworkInfo, error) {
+	if IsKrun(name) {
+		return NetworkInfo{}, fmt.Errorf("%s: a krun isolation's network is its VM's own", name)
+	}
 	out, err := c.run(ctx, "network", "inspect", name)
 	if err != nil {
 		return NetworkInfo{}, err
@@ -341,6 +431,9 @@ func (c CLI) NetworkInspect(ctx context.Context, name string) (NetworkInfo, erro
 // own: the fence then applies to psps's containers only, and isolations
 // cannot reach one another.
 func (c CLI) NetworkEnsure(ctx context.Context, name string) error {
+	if IsKrun(name) {
+		return nil
+	}
 	if _, err := c.NetworkInspect(ctx, name); err == nil {
 		return nil
 	}
@@ -349,6 +442,9 @@ func (c CLI) NetworkEnsure(ctx context.Context, name string) error {
 }
 
 func (c CLI) NetworkRemove(ctx context.Context, name string) error {
+	if IsKrun(name) || c.Bin == "" {
+		return nil
+	}
 	out, err := c.run(ctx, "network", "rm", name)
 	if err != nil && strings.Contains(out, "not found") {
 		return nil
@@ -365,11 +461,12 @@ type ProbeResult struct {
 // Probe connects from inside the container to each target and resolves a
 // name through the container's resolver.
 func (c CLI) Probe(ctx context.Context, name string, targets []string) (ProbeResult, error) {
-	args := append([]string{"exec", name}, shimCmd(append([]string{"probe", "--timeout", "2s", "--resolve", "example.com"}, targets...)...)...)
-	out, err := c.run(ctx, args...)
+	cmd := c.Exec(ctx, name, ExecOpts{}, shimCmd(append([]string{"probe", "--timeout", "2s", "--resolve", "example.com"}, targets...)...)...)
+	b, err := cmd.CombinedOutput()
+	out := strings.TrimSpace(string(b))
 	var r ProbeResult
 	if err != nil {
-		return r, err
+		return r, fmt.Errorf("probe: %w: %s", err, out)
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		return r, fmt.Errorf("probe: unexpected output %q", out)
@@ -418,8 +515,29 @@ type ExecOpts struct {
 	Env         []string
 }
 
-// Exec builds `container exec` for argv inside name.
+// Exec builds `container exec` for argv inside name, or for a krun
+// isolation `psps krun exec`, which takes the same options.
 func (c CLI) Exec(ctx context.Context, name string, o ExecOpts, argv ...string) *exec.Cmd {
+	bin, args := c.execArgs(name, o, argv)
+	return exec.CommandContext(ctx, bin, args...)
+}
+
+// execCommand is Exec with no context: for a stream that outlives the call
+// that opens it.
+func (c CLI) execCommand(name string, o ExecOpts, argv ...string) *exec.Cmd {
+	bin, args := c.execArgs(name, o, argv)
+	return exec.Command(bin, args...)
+}
+
+func (c CLI) execArgs(name string, o ExecOpts, argv []string) (string, []string) {
+	if IsKrun(name) {
+		return c.Krun.Self, c.Krun.execArgs(name, o, argv)
+	}
+	bin := c.Bin
+	if bin == "" {
+		// Fails to start, saying what is missing.
+		bin = "container"
+	}
 	args := []string{"exec"}
 	if o.Interactive {
 		args = append(args, "-i")
@@ -436,8 +554,7 @@ func (c CLI) Exec(ctx context.Context, name string, o ExecOpts, argv ...string) 
 	for _, e := range o.Env {
 		args = append(args, "-e", e)
 	}
-	args = append(append(args, name), argv...)
-	return exec.CommandContext(ctx, c.Bin, args...)
+	return bin, append(append(args, name), argv...)
 }
 
 // RunAsAgent runs argv to completion as the agent user and returns its output.
@@ -482,15 +599,15 @@ type Proc struct {
 // ctx sends SIGTERM, which `container exec` passes on: a SIGKILL would end
 // the client and leave the process running inside.
 func (c CLI) StartAsAgent(ctx context.Context, name string, env []string, argv ...string) (Proc, error) {
-	args := []string{"exec", "-i", "-u", AgentUser, "-w", AgentHome, "-e", "HOME=" + AgentHome}
-	cmd := exec.CommandContext(ctx, c.Bin)
-	cmd.Env = os.Environ()
+	o := ExecOpts{Interactive: true, User: AgentUser, Workdir: AgentHome, Env: []string{"HOME=" + AgentHome}}
+	extra := os.Environ()
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		args = append(args, "-e", k)
-		cmd.Env = append(cmd.Env, kv)
+		o.Env = append(o.Env, k)
+		extra = append(extra, kv)
 	}
-	cmd.Args = append(append(append([]string{c.Bin}, args...), name), argv...)
+	cmd := c.Exec(ctx, name, o, argv...)
+	cmd.Env = extra
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	return StartProc(cmd)
@@ -522,7 +639,7 @@ func (c CLI) ShimDialer(name string) shim.Dialer {
 	return func(ctx context.Context) (io.ReadWriteCloser, error) {
 		// Not CommandContext: an attachment outlives the dial, and the shim
 		// client closes the connection itself when its own context ends.
-		cmd := exec.Command(c.Bin, append([]string{"exec", "-i", name}, shimCmd("client")...)...)
+		cmd := c.execCommand(name, ExecOpts{Interactive: true}, shimCmd("client")...)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			return nil, err
@@ -585,7 +702,7 @@ type TunnelConn interface {
 // DialTunnel starts the isolation end of the proxy tunnel, as root, so an
 // agent can neither end it nor take its ports.
 func (c CLI) DialTunnel(ctx context.Context, name string) (TunnelConn, error) {
-	cmd := exec.Command(c.Bin, append([]string{"exec", "-i", name}, shimCmd("tunnel")...)...)
+	cmd := c.execCommand(name, ExecOpts{Interactive: true}, shimCmd("tunnel")...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -634,7 +751,7 @@ func (b *tailBuffer) String() string {
 // Sync writes the files psps manages in the isolation (see shimproto).
 func (c CLI) Sync(ctx context.Context, name string, req shimproto.SyncRequest) (shimproto.SyncResult, error) {
 	in, _ := json.Marshal(req)
-	cmd := exec.CommandContext(ctx, c.Bin, append([]string{"exec", "-i", name}, shimCmd("sync")...)...)
+	cmd := c.Exec(ctx, name, ExecOpts{Interactive: true}, shimCmd("sync")...)
 	cmd.Stdin = bytes.NewReader(in)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

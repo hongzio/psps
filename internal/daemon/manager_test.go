@@ -219,9 +219,10 @@ func (f *fakeContainers) SystemStart(context.Context) error  { return nil }
 func (f *fakeContainers) ImageExists(context.Context, string) bool {
 	return true
 }
-func (f *fakeContainers) EnsureImage(context.Context, io.Writer) (string, error) {
+func (f *fakeContainers) EnsureImage(context.Context, string, io.Writer) (string, error) {
 	return "fake:1", nil
 }
+func (f *fakeContainers) RuntimeAvailable(string) error              { return nil }
 func (f *fakeContainers) VolumeRemove(context.Context, string) error { return nil }
 
 func (f *fakeContainers) State(_ context.Context, name string) (string, error) {
@@ -260,7 +261,8 @@ func (f *fakeContainers) boot(name string) error {
 }
 
 func (f *fakeContainers) Start(_ context.Context, name string) error { return f.boot(name) }
-func (f *fakeContainers) Create(_ context.Context, name, _ string, cpus int, memory string, swap bool, _ string, mounts []isolation.Mount) error {
+func (f *fakeContainers) Create(_ context.Context, spec isolation.Spec) error {
+	name, cpus, memory, swap, mounts := spec.Container, spec.CPUs, spec.Memory, spec.Swap, spec.Mounts
 	f.mu.Lock()
 	// Recorded by the isolation's ID, the container's name past its prefix.
 	_, id, _ := strings.Cut(name, "-")

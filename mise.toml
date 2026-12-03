@@ -13,9 +13,12 @@ description = "Cross-compile psps-shim for the isolation image (linux/arm64)"
 run = "GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -o internal/isolation/assets/psps-shim ./cmd/psps-shim"
 
 [tasks.build]
-description = "Build bin/psps with the linux shim embedded"
+description = "Build bin/psps with the linux shim embedded, signed to run krun VMs"
 depends = ["shim"]
-run = "go build -trimpath -o bin/psps ./cmd/psps"
+run = [
+  "go build -trimpath -o bin/psps ./cmd/psps",
+  "codesign -f -s - --entitlements packaging/psps.entitlements bin/psps",
+]
 
 [tasks.test]
 description = "Run unit tests"
