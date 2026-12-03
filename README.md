@@ -50,15 +50,21 @@ full-time dispatcher.
 
 ```sh
 brew trust hongzio/tap && brew tap hongzio/tap
-brew install psps                 # brings libkrun with it
-sudo psps pf install              # once: the network fence helper (container isolations)
+brew install psps                    # brings libkrun with it: nothing else to install
 
 psps iso create dev --runtime krun   # a fenced Linux VM for your agents
-psps iso login dev claude         # and codex; also from the web, even on a phone
+psps iso login dev claude            # and codex; also from the web, even on a phone
 psps agent new --iso dev --kind claude "write a tiny HTTP server in Go, with tests"
 psps agent new --iso dev --kind codex  "review what the other agent writes"
-psps web                          # one sidebar for both
+psps web                             # one sidebar for both
 ```
+
+No sudo, no Docker: psps runs the VM itself and builds its image on the
+first `iso create`. If you'd rather use Apple's `container`, install it
+(`brew install container && container system start`) and the network fence
+helper (`sudo psps pf install`, once), then create with `--runtime container`.
+An isolation made that way can move to krun later with
+`psps iso migrate dev`, keeping its sessions and workspaces.
 
 ## One sidebar for every agent
 
@@ -302,8 +308,8 @@ no one approving each step, inside a box that holds even if it misbehaves:
 
 | | |
 |---|---|
-| 📦 **A VM per isolation** | Each isolation gets its own lightweight Linux VM: from libkrun, run by psps itself (`--runtime krun`, which gives the memory a VM frees back to the Mac), or from Apple's `container` (install it yourself). It doesn't see your files unless you share a folder, read-only by default |
-| 🧱 **A measured fence** | pf walls each isolation off the Mac and the LAN over IPv4 and IPv6. **The daemon tests the fence from inside** against every address your Mac has, and agents take no turns until the test passes |
+| 📦 **A VM per isolation** | Each isolation gets its own lightweight Linux VM: from libkrun, run by psps itself (`--runtime krun`, which gives the memory and disk a VM frees back to the Mac), or from Apple's `container` (install it yourself). It doesn't see your files unless you share a folder, read-only by default |
+| 🧱 **A measured fence** | Each isolation reaches the internet but not the Mac or the LAN, over IPv4 and IPv6: a krun VM's own network drops the rest, and for a `container` VM pf does, through a small root helper. **The daemon tests the fence from inside** against every address your Mac has, and agents take no turns until the test passes |
 | 🔑 **Credentials it can use but never read** | git, AWS, Postgres, Slack, Notion, Linear and more go through proxies on the Mac. Each proxy adds your credential and checks the request against an allowlist, so the agent never sees the token. On disk the credentials are encrypted |
 | 🙋 **Approvals if you want them** | `never` · `auto` (a reviewer model checks each action) · `ask` · `default`, set per agent at any time |
 
@@ -405,7 +411,8 @@ fetches one from a public GitHub repository instead.
 - **A `container` VM keeps the memory it has touched.** Its guest frees
   pages, but the Mac never gets them back until the VM stops: give
   container isolations less than the Mac has in all. A krun VM gives back
-  what its guest frees.
+  what its guest frees, memory and disk alike. `psps iso migrate NAME`
+  moves a container isolation to krun with its volumes.
 - **The CLI's own login lives in the VM.** Service credentials stay on the
   Mac, but Claude's account token or Codex's login is in the isolation,
   where the CLI needs it.
@@ -425,7 +432,7 @@ fetches one from a public GitHub repository instead.
 - 📖 **[The reference](docs/REFERENCE.md)**: every command, flag and guarantee, in depth
 - 🤝 [Teams](docs/REFERENCE.md#teams) · [Mail](docs/REFERENCE.md#mail) · [Cron](docs/REFERENCE.md#cron) · [Control](docs/REFERENCE.md#control) · [Jobs](docs/REFERENCE.md#jobs)
 - 🌐 [Bookmarks](docs/REFERENCE.md#bookmarks) · [Files](docs/REFERENCE.md#files) · [Autocompact](docs/REFERENCE.md#autocompact) · [Admin mode](docs/REFERENCE.md#admin-mode)
-- 🔒 [Network fence](docs/REFERENCE.md#network-fence) · [Credential proxies](docs/REFERENCE.md#credential-proxies) · [Verify](docs/REFERENCE.md#verify)
+- 🔒 [Runtimes: krun and container](docs/REFERENCE.md#runtimes-krun-and-container) · [Network fence](docs/REFERENCE.md#network-fence) · [Credential proxies](docs/REFERENCE.md#credential-proxies) · [Verify](docs/REFERENCE.md#verify)
 - 🛠️ [Build from source](docs/REFERENCE.md#build): `mise install && mise run build`
 
 <p align="center"><sub>Stop dispatching agents. Start leading a team.</sub></p>

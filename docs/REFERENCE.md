@@ -83,10 +83,11 @@ checked before an agent runs on them.
 
 ```sh
 bin/psps                                  # start the daemon (registers a LaunchAgent)
-sudo bin/psps pf install                  # once: the network fence helper (see below)
-bin/psps iso create dev                   # first run builds the base image
+bin/psps iso create dev --runtime krun    # first run builds the base image
+sudo bin/psps pf install                  # once, for container isolations only: the fence helper (see below)
 bin/psps iso login dev codex              # or claude; or from the web / TUI (see below)
 bin/psps iso upgrade dev                  # after a psps upgrade: new image, same volumes
+bin/psps iso migrate dev                  # a container isolation to krun, same volumes
 bin/psps iso set dev --memory 8G --cpus 6  # resize: a new container, same volumes
 bin/psps iso set dev --swap 8G            # a swap file in the VM (0: none)
 bin/psps iso rename dev work              # agents keep running
@@ -562,7 +563,12 @@ paths there.
 
 ## Network fence
 
-Each isolation gets its own container network, and a small root helper
+A krun isolation's fence is in its VM's own network, in psps (Runtimes:
+krun and container): it needs nothing installed, and the daemon measures it
+as below. What follows the measurement is the same for both runtimes; the
+helper and pf are a container isolation's.
+
+Each container isolation gets its own container network, and a small root helper
 (`dev.psps.pfd`, installed by `sudo psps pf install`) keeps the host's packet
 filter fencing those networks off the Mac and its LAN — IPv4 and IPv6 —
 while internet egress stays open. The rules live in the `com.apple/psps`
