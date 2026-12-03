@@ -37,6 +37,9 @@ const (
 	// cross-site page cannot set a custom header without a CORS preflight,
 	// which this server never approves.
 	csrfHeader = "X-Psps-Request"
+	// sessionAge is how long a browser stays signed in without using the
+	// UI: every request on the session's cookie starts it again.
+	sessionAge = 30 * 24 * 3600
 )
 
 // Server is the browser-facing handler. TokenFile is read again when it
@@ -181,6 +184,9 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			jsonError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
 			return
 		}
+		if !bearer {
+			s.setCookie(w, r, s.currentToken(), sessionAge)
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -200,7 +206,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this sign-in link is not valid any more; run `psps web` for a new one", http.StatusUnauthorized)
 		return
 	}
-	s.setCookie(w, r, s.currentToken(), 30*24*3600)
+	s.setCookie(w, r, s.currentToken(), sessionAge)
 	http.Redirect(w, r, localPath(r.URL.Query().Get("next")), http.StatusSeeOther)
 }
 
@@ -222,7 +228,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusUnauthorized, "that token is not valid")
 		return
 	}
-	s.setCookie(w, r, s.currentToken(), 30*24*3600)
+	s.setCookie(w, r, s.currentToken(), sessionAge)
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"ok":true}`))
 }

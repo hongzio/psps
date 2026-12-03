@@ -60,8 +60,20 @@ func TestLoginLinkSetsAStrictCookie(t *testing.T) {
 		t.Fatalf("cookie = %+v", c)
 	}
 	withCookie := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: s.Cookie, Value: tok}) }
-	if w := do(h, "GET", "/v1/agents", withCookie); w.Body.String() != "api GET" {
+	w = do(h, "GET", "/v1/agents", withCookie)
+	if w.Body.String() != "api GET" {
 		t.Fatalf("cookie GET: %d", w.Code)
+	}
+	// Using the session starts its 30 days again.
+	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != s.Cookie || c[0].Value != tok || c[0].MaxAge != sessionAge || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
+		t.Fatalf("cookie GET set %+v", c)
+	}
+	// A bearer client has no cookie to extend, and a refused one gets none.
+	if w := do(h, "GET", "/v1/agents", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }); len(w.Result().Cookies()) != 0 {
+		t.Fatalf("bearer GET set %+v", w.Result().Cookies())
+	}
+	if w := do(h, "GET", "/v1/agents", func(r *http.Request) { r.AddCookie(&http.Cookie{Name: s.Cookie, Value: "nope"}) }); len(w.Result().Cookies()) != 0 {
+		t.Fatalf("refused GET set %+v", w.Result().Cookies())
 	}
 	// A cookie alone cannot change anything: the CSRF header is required.
 	if w := do(h, "POST", "/v1/agents", withCookie); w.Code != http.StatusForbidden {

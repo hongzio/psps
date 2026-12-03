@@ -173,7 +173,8 @@ team's name opens its dialog: its name, its lead and the terms (see Teams),
 and, once it has a lead, how the run goes, with Run eval now and, when psps
 stopped it, Resume. The daemon serves it on loopback only, and
 every API call needs the token `psps web` signs you in with (`--rotate`
-issues a new one and signs every browser out). To use it from a phone,
+issues a new one and signs every browser out). A browser stays signed in
+until 30 days pass without it using the UI. To use it from a phone,
 expose it to your tailnet yourself — `psps web` prints the exact
 `tailscale serve` command and the phone link — so Tailscale provides the
 HTTPS certificate and decides which devices can reach it.
