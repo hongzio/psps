@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,8 +15,8 @@ import (
 // A container can run and still do nothing: its memory full, every
 // process in it waits on pages the kernel keeps taking back, and
 // `container inspect` still says running. So a running isolation is also
-// looked into: how much memory it has left, and whether a command there
-// finishes at all.
+// looked into: whether its VM answers at all, and how much memory it has
+// left.
 
 const (
 	healthTTL     = 10 * time.Second
@@ -77,19 +76,20 @@ func (m *Manager) checkHealth(ctx context.Context, isos []api.Isolation) {
 }
 
 func (m *Manager) probeHealth(ctx context.Context, container string) isoHealth {
+	if !m.gate.answers(ctx, container) {
+		return isoHealth{at: time.Now(), label: api.HealthStuck,
+			about: fmt.Sprintf("its VM did not answer in %s", m.gate.timeout)}
+	}
 	pctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
 	start := time.Now()
 	out, err := m.cli.RunAsAgent(pctx, container, "sh", "-c", healthScript)
 	h := isoHealth{at: time.Now()}
-	if errors.Is(pctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-		h.label = api.HealthStuck
-		h.about = fmt.Sprintf("a command there did not finish in %s", healthTimeout)
-		return h
-	}
 	if err != nil {
 		// Not knowing is not a fault: the shim and the agents say
-		// for themselves when they cannot be reached.
+		// for themselves when they cannot be reached. Nor is a command
+		// that does not finish in a VM that answers: it may wait on
+		// another's (gate.go).
 		return h
 	}
 	h.label, h.about = judgeHealth(out, time.Since(start))

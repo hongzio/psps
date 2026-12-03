@@ -481,6 +481,13 @@ func (f *fakeContainers) Kill(_ context.Context, name string) ([]int, error) {
 	return []int{4242}, nil
 }
 
+func (f *fakeContainers) Answers(ctx context.Context, name string) error {
+	if f.isStuck(name) {
+		return hang(ctx)
+	}
+	return nil
+}
+
 func (f *fakeContainers) isStuck(name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1633,7 +1640,7 @@ func TestAResizeIsNotKeptBehindAgentsWaitingForAStuckVM(t *testing.T) {
 
 	// One just seen not to finish a command is said to be so, at once.
 	m.mu.Lock()
-	m.health[testIsoID] = isoHealth{at: time.Now(), label: api.HealthStuck, about: "a command there did not finish in 5s"}
+	m.health[testIsoID] = isoHealth{at: time.Now(), label: api.HealthStuck, about: "its VM did not answer in 5s"}
 	m.mu.Unlock()
 	st.mu.Lock()
 	st.healthy = time.Time{}

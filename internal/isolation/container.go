@@ -182,6 +182,14 @@ func parseMounts(inspect string) ([]Mount, error) {
 	return out, nil
 }
 
+// Answers asks the container's VM how it is, as container stats does: that
+// reaches the VM without the lock container starts every exec under, so a
+// VM that does not answer it is not one waiting behind another's.
+func (c CLI) Answers(ctx context.Context, name string) error {
+	_, err := c.run(ctx, "stats", "--no-stream", name)
+	return err
+}
+
 func (c CLI) Start(ctx context.Context, name string) error {
 	_, err := c.run(ctx, "start", name)
 	return err

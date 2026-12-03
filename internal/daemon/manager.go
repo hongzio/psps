@@ -83,6 +83,9 @@ type Containers interface {
 	Transfer(ctx context.Context, from, path, to, name, part string, size int64, sum string) error
 	// Kill ends a container container no longer answers for (isolation/kill.go).
 	Kill(ctx context.Context, container string) ([]int, error)
+	// Answers asks a container's VM how it is without the lock every
+	// command run in a container waits on (gate.go).
+	Answers(ctx context.Context, container string) error
 }
 
 // Fence is the root helper that keeps isolation networks off the Mac and its
@@ -98,6 +101,7 @@ type Manager struct {
 	ctx   context.Context
 	store *store.Store
 	cli   Containers
+	gate  *gatedCLI
 	fence Fence
 	// transferMu lets one approved transfer copy at a time.
 	transferMu sync.Mutex
@@ -236,7 +240,8 @@ func NewManager(ctx context.Context, st *store.Store, cli Containers, fence Fenc
 		mailBuckets: map[string]*proxy.TokenBucket{}, cronWake: make(chan struct{}, 1),
 		teamsDue: map[string]bool{}, teamWake: make(chan struct{}, 1), evaluating: map[string]bool{}, dueSince: map[string]time.Time{}, dueTold: map[string]bool{}, busy: map[string]map[string]bool{}, background: map[string]map[string]bool{},
 		jobWake: make(chan struct{}, 1), jobWaiters: map[string]chan struct{}{}, jobHooks: map[string]func(store.Job){}}
-	m.cli = hostCLI{Containers: cli, m: m}
+	m.gate = newGatedCLI(ctx, cli)
+	m.cli = hostCLI{Containers: m.gate, m: m}
 	m.loops.Add(1)
 	go func() {
 		defer m.loops.Done()
