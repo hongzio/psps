@@ -666,7 +666,7 @@ func (m *Manager) CreateIsolation(ctx context.Context, req api.CreateIsolation, 
 	}
 	rt := req.Runtime
 	if rt == "" {
-		rt = isolation.RuntimeContainer
+		rt = isolation.RuntimeKrun
 	}
 	switch rt {
 	case isolation.RuntimeContainer:

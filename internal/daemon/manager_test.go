@@ -1517,7 +1517,7 @@ func TestRenamingAnIsolationKeepsItsAgentsRunning(t *testing.T) {
 
 	// The old name is free again, and a new "dev" is a new isolation: an
 	// ID, a container and volumes of its own.
-	nd, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "dev"}, nil)
+	nd, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "dev", Runtime: isolation.RuntimeContainer}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1529,9 +1529,10 @@ func TestRenamingAnIsolationKeepsItsAgentsRunning(t *testing.T) {
 	}
 }
 
-// Behind no helper a fenced isolation's agents never start: it is refused
-// before an image is built or a container made, and one with the fence
-// off is still made.
+// Behind no helper a fenced container isolation's agents never start: it
+// is refused before an image is built or a container made, and one with
+// the fence off is still made. A krun isolation, the default, has a fence
+// of its own and needs no helper.
 func TestAFencedIsolationNeedsTheHelper(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -1539,7 +1540,7 @@ func TestAFencedIsolationNeedsTheHelper(t *testing.T) {
 	defer stop()
 	e.fence.set(false)
 	before := e.fc.lastCreated()
-	_, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "work"}, nil)
+	_, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "work", Runtime: isolation.RuntimeContainer}, nil)
 	if !errors.Is(err, pf.ErrNotInstalled) || !strings.Contains(err.Error(), "fence off") {
 		t.Fatalf("created behind no helper: %v", err)
 	}
@@ -1549,8 +1550,11 @@ func TestAFencedIsolationNeedsTheHelper(t *testing.T) {
 	if _, err := e.st.IsolationNamed("work"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("stored: %v", err)
 	}
-	if _, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "work", Fence: "off"}, nil); err != nil {
+	if _, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "work", Runtime: isolation.RuntimeContainer, Fence: "off"}, nil); err != nil {
 		t.Fatal(err)
+	}
+	if iso, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "vm"}, nil); err != nil || !isolation.IsKrun(iso.Container) {
+		t.Fatalf("a krun isolation behind no helper: %+v, %v", iso, err)
 	}
 }
 

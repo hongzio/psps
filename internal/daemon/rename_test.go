@@ -35,7 +35,7 @@ func TestANewIsolationIsPspssAndOneFromGerosTimeKeepsItsNames(t *testing.T) {
 	e := newTestEnv(t)
 	m, stop := e.daemon()
 	defer stop()
-	iso, err := m.CreateIsolation(context.Background(), api.CreateIsolation{Name: "fresh"}, nil)
+	iso, err := m.CreateIsolation(context.Background(), api.CreateIsolation{Name: "fresh", Runtime: isolation.RuntimeContainer}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

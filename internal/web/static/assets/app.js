@@ -169,7 +169,7 @@ const S = {
   accountKinds: [],
   // The New isolation form: what is typed, the one being created, and why
   // the last one was not.
-  isoDraft: { name: '', memory: '4G', fence: true, runtime: 'container' },
+  isoDraft: { name: '', memory: '4G', fence: true, runtime: 'krun' },
   acctDraft: { name: '', kind: null, secret: '' },
   isoCreating: null,
   isoCreateError: null,
@@ -4859,8 +4859,8 @@ function newIsolationView() {
   const memory = h('input', { value: d.memory, disabled: busy })
   const fence = h('input', { type: 'checkbox', checked: d.fence, disabled: busy })
   const runtime = h('select', { disabled: busy },
-    h('option', { value: 'container', selected: d.runtime !== 'krun' }, "container (Apple's)"),
-    h('option', { value: 'krun', selected: d.runtime === 'krun' }, 'krun (libkrun; gives freed memory back to the Mac)'))
+    h('option', { value: 'krun', selected: d.runtime !== 'container' }, 'krun (libkrun; gives freed memory back to the Mac)'),
+    h('option', { value: 'container', selected: d.runtime === 'container' }, "container (Apple's)"))
   runtime.addEventListener('change', () => { d.runtime = runtime.value })
   name.addEventListener('input', () => { d.name = name.value })
   memory.addEventListener('input', () => { d.memory = memory.value })

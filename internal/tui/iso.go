@@ -97,7 +97,7 @@ func (m *Model) handleIsoKey(msg tea.KeyMsg) tea.Cmd {
 		name := textField("Name", "lowercase letters, digits, dashes", "")
 		mem := textField("Memory", "4G", "")
 		mem.text.SetValue("4G")
-		rt := selectField("Runtime", []string{isolation.RuntimeContainer, isolation.RuntimeKrun}, "krun: libkrun, run by psps; gives freed memory back to the Mac")
+		rt := selectField("Runtime", []string{isolation.RuntimeKrun, isolation.RuntimeContainer}, "krun: libkrun, run by psps; container: Apple's, installed yourself")
 		p.mode, p.form = isoNew, &form{fields: []*field{name, mem, rt}}
 		name.focus(true)
 	case ok && k.Is(msg, "iso_env"):

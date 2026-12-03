@@ -61,8 +61,8 @@ type CreateIsolation struct {
 	Swap string `json:"swap,omitempty"`
 	// Fence is "on" (default) or "off".
 	Fence string `json:"fence,omitempty"`
-	// Runtime is what runs the VM: "container" (Apple's; the default) or
-	// "krun" (libkrun, run by psps).
+	// Runtime is what runs the VM: "krun" (libkrun, run by psps; the
+	// default) or "container" (Apple's).
 	Runtime string `json:"runtime,omitempty"`
 }
 

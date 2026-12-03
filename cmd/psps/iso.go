@@ -40,15 +40,15 @@ func isoCmd(p paths.Paths, args []string) error {
 		memory := fs.String("memory", "4G", "memory for the container")
 		swap := fs.String("swap", "", "a swap file for the VM, like 8G (empty or 0: none)")
 		fence := fs.String("fence", "on", "on: agents start only behind a verified network fence; off: let it reach the Mac and LAN")
-		runtime := fs.String("runtime", isolation.RuntimeContainer, "what runs the VM: container (Apple's) or krun (libkrun, run by psps; gives freed memory back to the Mac)")
+		runtime := fs.String("runtime", isolation.RuntimeKrun, "what runs the VM: krun (libkrun, run by psps; gives freed memory back to the Mac) or container (Apple's; install it yourself)")
 		pos := parse(fs, args[1:])
 		if len(pos) != 1 {
-			return errors.New("usage: psps iso create NAME [--runtime container|krun] [--cpus N] [--memory 4G] [--swap 8G] [--fence off]")
+			return errors.New("usage: psps iso create NAME [--runtime krun|container] [--cpus N] [--memory 4G] [--swap 8G] [--fence off]")
 		}
 		if *runtime == isolation.RuntimeContainer && isolation.FindContainer() == "" {
 			fmt.Fprintln(os.Stderr, "warning: Apple's container is not installed, so a container isolation cannot run.")
 			fmt.Fprintln(os.Stderr, "  install it:  brew install container && container system start")
-			fmt.Fprintln(os.Stderr, "  or use krun: psps iso create "+pos[0]+" --runtime krun")
+			fmt.Fprintln(os.Stderr, "  or use krun, the default: psps iso create "+pos[0])
 			return exitCode(1)
 		}
 		fmt.Println("creating isolation", pos[0], "(the first one builds the base image; that takes a few minutes)")

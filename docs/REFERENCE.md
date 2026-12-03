@@ -83,7 +83,7 @@ checked before an agent runs on them.
 
 ```sh
 bin/psps                                  # start the daemon (registers a LaunchAgent)
-bin/psps iso create dev --runtime krun    # first run builds the base image
+bin/psps iso create dev                   # a krun VM; the first builds the base image
 sudo bin/psps pf install                  # once, for container isolations only: the fence helper (see below)
 bin/psps iso login dev codex              # or claude; or from the web / TUI (see below)
 bin/psps iso upgrade dev                  # after a psps upgrade: new image, same volumes
@@ -499,10 +499,10 @@ one to ask, so it does not.
 
 ## Runtimes: krun and container
 
-An isolation's VM is run by one of two runtimes, picked when it is made
-(`psps iso create NAME --runtime krun|container`, the web's and the TUI's
-Runtime; `psps iso ls` shows it). A container isolation can move to krun
-later (Moving to krun, below):
+An isolation's VM is run by one of two runtimes, picked when it is made:
+krun unless you say otherwise (`psps iso create NAME [--runtime
+krun|container]`, the web's and the TUI's Runtime; `psps iso ls` shows
+it). A container isolation can move to krun later (Moving to krun, below):
 
 - **container** is Apple's `container`, which psps drives as before. It no
   longer comes with psps: `brew install container && container system start`.
