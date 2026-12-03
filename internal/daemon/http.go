@@ -58,6 +58,14 @@ func (m *Manager) Handler() http.Handler {
 		v, err := m.UpgradeIsolation(context.WithoutCancel(r.Context()), r.PathValue("name"), nil)
 		reply(w, v, err)
 	})
+	mux.HandleFunc("POST /v1/isolations/{name}/migrate", func(w http.ResponseWriter, r *http.Request) {
+		var req api.MigrateIsolation
+		if !decode(w, r, &req) {
+			return
+		}
+		v, err := m.MigrateIsolation(context.WithoutCancel(r.Context()), r.PathValue("name"), req.Runtime, req.Purge, nil)
+		reply(w, v, err)
+	})
 	mux.HandleFunc("POST /v1/isolations/{name}/start", func(w http.ResponseWriter, r *http.Request) {
 		v, err := m.StartIsolation(context.WithoutCancel(r.Context()), r.PathValue("name"))
 		reply(w, v, err)

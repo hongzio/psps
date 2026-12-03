@@ -389,3 +389,54 @@ var errNoContainer = errors.New("Apple's container is not installed: `brew insta
 
 // krunLibDir is where libkrun is; a variable, so tests can do without.
 var krunLibDir = krun.LibDir
+
+// MigratedName is the krun container of isolation id, whose container
+// runtime's container this is, once moved to krun (psps iso migrate): an
+// isolation's krun name, or for one from gero's time krun-gero-ID, which
+// keeps gero's paths (Gero).
+func MigratedName(id, container string) string {
+	if Gero(container) {
+		return krunPrefix + container
+	}
+	return KrunName(id)
+}
+
+// CopyVolume makes krun volume to a copy of container's volume from: both
+// are ext4 disk images, so the copy is the file, an APFS clone that takes
+// no time and no space until either is written. from must not be in use.
+func (c CLI) CopyVolume(ctx context.Context, from, to string) error {
+	if IsKrun(from) || !IsKrun(to) {
+		return fmt.Errorf("copying volume %s to %s: from container to krun only", from, to)
+	}
+	if c.Bin == "" {
+		return errNoContainer
+	}
+	out, err := c.run(ctx, "volume", "inspect", from)
+	if err != nil {
+		return err
+	}
+	var info []struct {
+		Configuration struct {
+			Format string `json:"format"`
+			Source string `json:"source"`
+		} `json:"configuration"`
+	}
+	if err := json.Unmarshal([]byte(out), &info); err != nil || len(info) == 0 || info[0].Configuration.Source == "" {
+		return fmt.Errorf("container volume inspect %s: unexpected output", from)
+	}
+	vc := info[0].Configuration
+	if vc.Format != "" && vc.Format != "ext4" {
+		return fmt.Errorf("volume %s is %s, not ext4", from, vc.Format)
+	}
+	dst := c.Krun.volume(to)
+	if _, err := os.Stat(dst); err == nil {
+		return fmt.Errorf("krun volume %s exists", to)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	if err := unix.Clonefile(vc.Source, dst, 0); err != nil {
+		return fmt.Errorf("cloning volume %s (%s): %w; both must be on one APFS volume", from, vc.Source, err)
+	}
+	return os.Chmod(dst, 0o600)
+}

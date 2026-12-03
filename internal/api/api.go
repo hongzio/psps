@@ -66,6 +66,14 @@ type CreateIsolation struct {
 	Runtime string `json:"runtime,omitempty"`
 }
 
+// MigrateIsolation moves an isolation to another runtime, Runtime ("krun"
+// only, from container), keeping its volumes; Purge deletes the ones it
+// had in the old runtime once it runs in the new.
+type MigrateIsolation struct {
+	Runtime string `json:"runtime"`
+	Purge   bool   `json:"purge,omitempty"`
+}
+
 // UpdateIsolation renames an isolation or resizes its VM; what it leaves out
 // stays as it is. A new name changes nothing but the name: everything else
 // knows the isolation by its ID, and agents keep running. A new size

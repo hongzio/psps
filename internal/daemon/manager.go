@@ -50,6 +50,9 @@ type Containers interface {
 	Start(ctx context.Context, name string) error
 	Remove(ctx context.Context, name string) error
 	VolumeRemove(ctx context.Context, name string) error
+	// CopyVolume makes krun volume to a copy of container volume from
+	// (MigrateIsolation).
+	CopyVolume(ctx context.Context, from, to string) error
 	ImageExists(ctx context.Context, ref string) bool
 	EnsureImage(ctx context.Context, runtime string, progress io.Writer) (string, error)
 	Create(ctx context.Context, spec isolation.Spec) error
@@ -762,6 +765,147 @@ func (m *Manager) UpgradeIsolation(ctx context.Context, name string, progress io
 	}
 	_, err = m.ensureIsolation(ctx, iso.ID)
 	return iso, err
+}
+
+// MigrateIsolation moves an isolation from container to krun, keeping
+// everything on its volumes: every session, workspace, login and agent
+// log. Its volumes are copied (APFS clones, so at once and with no space)
+// while its container is down, then a krun VM is made on the current krun
+// image with them and its shares, and must come up with its fence
+// measured. What was on its container's root goes, as with an upgrade;
+// running agents end and start again on their next message. An isolation
+// running jobs is refused: they would be lost. Anything that fails puts
+// the isolation back in its container, as it was; once it runs in krun,
+// its container and network go, and its container volumes too if purge.
+func (m *Manager) MigrateIsolation(ctx context.Context, name, rt string, purge bool, progress io.Writer) (store.Isolation, error) {
+	iso, err := m.isolationNamed(name)
+	if err != nil {
+		return iso, err
+	}
+	if rt != isolation.RuntimeKrun {
+		return iso, badRequest(fmt.Errorf("an isolation moves to krun only, not %q", rt))
+	}
+	if isolation.IsKrun(iso.Container) {
+		return iso, httpError{http.StatusConflict, fmt.Errorf("isolation %s runs in krun already", iso.Name)}
+	}
+	if err := m.runtimeAvailable(rt); err != nil {
+		return iso, httpError{http.StatusConflict, err}
+	}
+	if err := m.runtimeAvailable(isolation.RuntimeContainer); err != nil {
+		return iso, httpError{http.StatusConflict, fmt.Errorf("its volumes are container's: %w", err)}
+	}
+	if jobs, err := m.store.Jobs(true); err != nil {
+		return iso, err
+	} else if n := len(slices.DeleteFunc(jobs, func(j store.Job) bool { return j.Isolation != iso.ID })); n > 0 {
+		return iso, httpError{http.StatusConflict, fmt.Errorf("isolation %s is running %d job(s), which moving it would lose; wait for them (psps job ls --live)", iso.Name, n)}
+	}
+	image, err := m.cli.EnsureImage(ctx, rt, progress)
+	if err != nil {
+		return iso, err
+	}
+	was := iso
+	iso.Container = isolation.MigratedName(iso.ID, was.Container)
+	iso.Image = image
+	iso.Network = isolation.NetworkName(iso.Container)
+	vols := [][2]string{
+		{isolation.HomeVolume(was.Container), isolation.HomeVolume(iso.Container)},
+		{isolation.StateVolume(was.Container), isolation.StateVolume(iso.Container)},
+	}
+	m.log.Printf("isolation %s: moving from %s to %s", iso.Name, was.Container, iso.Container)
+
+	st := m.isoLock(iso.ID)
+	st.mu.Lock()
+	mounts, missing := m.mountsFor(iso.ID)
+	m.logMissing(iso.Name, missing)
+	m.killIfStuck(ctx, was)
+	// Down first, so its disks are written and let go before the copy.
+	err = m.cli.Remove(ctx, was.Container)
+	var copied []string
+	for _, v := range vols {
+		if err != nil {
+			break
+		}
+		if err = m.cli.CopyVolume(ctx, v[0], v[1]); err == nil {
+			copied = append(copied, v[1])
+		}
+	}
+	if err == nil {
+		err = m.cli.Create(ctx, specOf(iso, mounts))
+	}
+	if err == nil {
+		err = m.store.PutIsolation(iso)
+	}
+	if err != nil {
+		err = m.migrateBack(ctx, was, iso, copied, mounts, err)
+		st.replaced()
+		st.mu.Unlock()
+		m.forgetIsolation(was.ID)
+		m.ensureIsolation(ctx, was.ID)
+		return was, err
+	}
+	st.replaced()
+	st.mu.Unlock()
+	m.forgetIsolation(iso.ID)
+	if _, err := m.ensureIsolation(ctx, iso.ID); err != nil {
+		st.mu.Lock()
+		err = m.migrateBack(ctx, was, iso, copied, mounts, fmt.Errorf("it did not come up in krun: %w", err))
+		st.replaced()
+		st.mu.Unlock()
+		m.forgetIsolation(was.ID)
+		m.ensureIsolation(ctx, was.ID)
+		return was, err
+	}
+	// It runs in krun: what it had in container goes.
+	if was.Network != "" {
+		if err := m.cli.NetworkRemove(ctx, was.Network); err != nil {
+			m.log.Printf("isolation %s: removing its container network %s: %v", iso.Name, was.Network, err)
+		}
+	}
+	if nets, err := m.fenceNetworks(ctx); err == nil && m.fence != nil {
+		m.fence.Apply(ctx, nets)
+	}
+	if purge {
+		for _, v := range vols {
+			if err := m.cli.VolumeRemove(ctx, v[0]); err != nil {
+				return iso, fmt.Errorf("isolation %s runs in krun, but its container volume %s is still there: %w", iso.Name, v[0], err)
+			}
+		}
+	}
+	m.log.Printf("isolation %s: moved to krun (%s)", iso.Name, iso.Container)
+	return iso, nil
+}
+
+// migrateBack undoes a move to krun that failed with err: the VM and its
+// volume copies go, and the isolation is in its container again, on the
+// volumes it had. Callers hold the isolation's lock.
+func (m *Manager) migrateBack(ctx context.Context, was, to store.Isolation, copied []string, mounts []isolation.Mount, err error) error {
+	m.log.Printf("isolation %s: not moved to krun, putting it back: %v", was.Name, err)
+	m.cli.Remove(ctx, to.Container)
+	for _, v := range copied {
+		m.cli.VolumeRemove(ctx, v)
+	}
+	if perr := m.store.PutIsolation(was); perr != nil {
+		return fmt.Errorf("%w; putting it back failed too: %v", err, perr)
+	}
+	if cerr := m.cli.Create(ctx, specOf(was, mounts)); cerr != nil {
+		return fmt.Errorf("%w; its container did not start again either: %v (`psps iso start %s`)", err, cerr, was.Name)
+	}
+	return fmt.Errorf("%w; it is back in its container", err)
+}
+
+// forgetIsolation drops what the daemon knows of an isolation's running
+// VM, for one replaced by another of a different runtime: its tunnel, its
+// shim's version and env, its health and its fence (markFenceStale, which
+// forgets its synced files, swap and discard too).
+func (m *Manager) forgetIsolation(id string) {
+	m.stopTunnel(id)
+	m.mu.Lock()
+	delete(m.versions, id)
+	delete(m.lastEnv, id)
+	m.mu.Unlock()
+	m.forgetHealth(id)
+	m.markFenceStale(id)
+	m.reforward()
 }
 
 // StartIsolation brings an isolation up as an agent in it would: a stopped

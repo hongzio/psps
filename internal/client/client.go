@@ -100,6 +100,13 @@ func (c *Client) UpgradeIsolation(ctx context.Context, name string) (api.Isolati
 	return v, c.do(ctx, "POST", "/v1/isolations/"+url.PathEscape(name)+"/upgrade", nil, &v)
 }
 
+// MigrateIsolation moves an isolation to another runtime, keeping its
+// volumes.
+func (c *Client) MigrateIsolation(ctx context.Context, name string, req api.MigrateIsolation) (api.Isolation, error) {
+	var v api.Isolation
+	return v, c.do(ctx, "POST", "/v1/isolations/"+url.PathEscape(name)+"/migrate", req, &v)
+}
+
 // Verify measures an isolation's guarantees now; it takes seconds.
 func (c *Client) Verify(ctx context.Context, name string) (api.Verify, error) {
 	var v api.Verify

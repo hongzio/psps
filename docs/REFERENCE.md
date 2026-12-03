@@ -498,9 +498,10 @@ one to ask, so it does not.
 
 ## Runtimes: krun and container
 
-An isolation's VM is run by one of two runtimes, picked when it is made and
-kept for good (`psps iso create NAME --runtime krun|container`, the web's and
-the TUI's Runtime; `psps iso ls` shows it):
+An isolation's VM is run by one of two runtimes, picked when it is made
+(`psps iso create NAME --runtime krun|container`, the web's and the TUI's
+Runtime; `psps iso ls` shows it). A container isolation can move to krun
+later (Moving to krun, below):
 
 - **container** is Apple's `container`, which psps drives as before. It no
   longer comes with psps: `brew install container && container system start`.
@@ -526,6 +527,38 @@ the TUI's Runtime; `psps iso ls` shows it):
 
 Both run the same image, the same shim and the same agents, and everything
 else (proxies, forwards, jobs, shares) is the same for both.
+
+### Moving to krun
+
+`psps iso migrate NAME [--runtime krun] [--purge]` moves a container
+isolation to krun as the same isolation: its ID, name, agents, accounts,
+proxies and shares are kept, and so is everything on its volumes, which
+is every session, workspace, login and agent log. The two runtimes keep
+volumes in the same format (an ext4 disk image), so its volumes are
+copied as they are. The copies are APFS clones, which take no time and
+no space until either side is written. In order:
+
+1. The krun image is built, if it is not there yet.
+2. The container is stopped, so its disks are written out and let go.
+3. The volumes are copied.
+4. A krun VM is made on the copies, and it must come up with its shim
+   answering and its fence measured.
+
+If any step fails, the isolation is put back in its container as it was.
+Once it runs in krun, its container and network are removed. Its
+container volumes are kept unless you pass `--purge`; once you no longer
+need them, delete them with `container volume rm`.
+
+As with `psps iso upgrade`, what was on the container's root filesystem
+is lost: anything installed outside `/home/agent`, such as packages
+under `/usr/local`. Running agents end, and each starts again on its
+next message.
+
+An isolation running jobs is refused, because the move would lose them.
+Wait until `psps job ls --live` is empty.
+
+An isolation from gero's time becomes `krun-gero-ID` and keeps gero's
+paths there.
 
 ## Network fence
 

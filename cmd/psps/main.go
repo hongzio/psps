@@ -39,6 +39,7 @@ const usage = `psps — run coding agents in isolated containers
   psps iso rename NAME NEW-NAME     nothing else changes; agents keep running
   psps iso set NAME [--cpus N] [--memory 8G] [--swap 8G]   resize the VM (replaces the container, keeping volumes) or set its swap
   psps iso upgrade NAME         move onto the current base image, keeping volumes
+  psps iso migrate NAME [--runtime krun] [--purge]   move a container isolation to krun, keeping volumes
   psps iso rm NAME [--purge]
   psps iso env NAME KEY=VALUE... | KEY=
   psps iso login NAME [claude|codex]   log an agent CLI in inside it; no CLI: show both logins

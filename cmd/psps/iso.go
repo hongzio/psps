@@ -24,7 +24,7 @@ import (
 
 func isoCmd(p paths.Paths, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: psps iso create|ls|rename|set|upgrade|rm|env|login|logout|account|shell|verify|start|kill|services|expose|unexpose")
+		return errors.New("usage: psps iso create|ls|rename|set|upgrade|migrate|rm|env|login|logout|account|shell|verify|start|kill|services|expose|unexpose")
 	}
 	c, err := connect(p)
 	if err != nil {
@@ -145,6 +145,28 @@ func isoCmd(p paths.Paths, args []string) error {
 			return err
 		}
 		fmt.Printf("isolation %s now runs %s; sessions and workspaces were kept\n", iso.Name, iso.Image)
+		return nil
+
+	case "migrate":
+		rt := fs.String("runtime", isolation.RuntimeKrun, "the runtime to move to: krun")
+		purge := fs.Bool("purge", false, "once it runs in krun, delete its container volumes too")
+		pos := parse(fs, args[1:])
+		if len(pos) != 1 {
+			return errors.New("usage: psps iso migrate NAME [--runtime krun] [--purge]")
+		}
+		was, err := c.Isolation(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("moving isolation %s from %s to %s; its agents stop until it is up (a new krun image takes a few minutes)\n", was.Name, was.Container, *rt)
+		iso, err := c.MigrateIsolation(ctx, pos[0], api.MigrateIsolation{Runtime: *rt, Purge: *purge})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("isolation %s now runs in krun (VM %s, image %s); sessions and workspaces were kept, running agents start again on their next message\n", iso.Name, iso.Container, iso.Image)
+		if !*purge {
+			fmt.Printf("its container volumes %s-home and %s-state are kept; `container volume rm` them once you no longer need them\n", was.Container, was.Container)
+		}
 		return nil
 
 	case "rm":

@@ -44,8 +44,11 @@ const (
 // (gero-ID), network and volumes, the shim's state (/var/lib/gero) and its
 // evals' (/var/lib/gero-eval); and while its image is from then, its shim
 // at /usr/local/bin/gero-shim and its files in /etc/gero (shimCmd,
-// EtcLink).
-func Gero(container string) bool { return strings.HasPrefix(container, "gero-") }
+// EtcLink). One moved to krun keeps them too, as krun-gero-ID
+// (MigratedName).
+func Gero(container string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(container, krunPrefix), "gero-")
+}
 
 // StateRoot is where container has the shim's durable state, on its state
 // volume.

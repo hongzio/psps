@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -179,6 +180,9 @@ type fakeContainers struct {
 	// container refuses one.
 	created []string
 	refuse  string
+	// copies and refuseCopy: CopyVolume's.
+	copies     []string
+	refuseCopy string
 	// swaps are the swaps root turned on, as "container bytes".
 	swaps []string
 	// discards are the remounts with discard root ran, as "container paths".
@@ -224,6 +228,43 @@ func (f *fakeContainers) EnsureImage(context.Context, string, io.Writer) (string
 }
 func (f *fakeContainers) RuntimeAvailable(string) error              { return nil }
 func (f *fakeContainers) VolumeRemove(context.Context, string) error { return nil }
+
+// CopyVolume copies a state volume, which the container's root directory
+// plays, to the container named in to; copies are what it copied, as
+// "from>to", and refuseCopy a volume it fails for.
+func (f *fakeContainers) CopyVolume(_ context.Context, from, to string) error {
+	f.mu.Lock()
+	refused := from == f.refuseCopy
+	f.copies = append(f.copies, from+">"+to)
+	f.mu.Unlock()
+	if refused {
+		return fmt.Errorf("cloning volume %s: not on APFS", from)
+	}
+	if src, ok := strings.CutSuffix(from, "-state"); ok {
+		dst, _ := strings.CutSuffix(to, "-state")
+		// Its files; the shim's socket is no volume's.
+		root := filepath.Join(f.base, src)
+		return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(root, p)
+			out := filepath.Join(f.base, dst, rel)
+			if d.IsDir() {
+				return os.MkdirAll(out, 0o700)
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(out, b, 0o600)
+		})
+	}
+	return nil
+}
 
 func (f *fakeContainers) State(_ context.Context, name string) (string, error) {
 	f.mu.Lock()
