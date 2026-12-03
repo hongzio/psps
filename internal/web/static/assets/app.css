@@ -78,6 +78,40 @@
   --code: #1f1f26;
   --shadow: 0 6px 24px rgb(0 0 0 / 40%);
 }
+/* Textmode: a blue text-mode screen, only ever picked. Its own colors come
+   first, by name: the tokens are made of them, and the cyan title bar and
+   the grey boxes (see "Textmode" at the end) take them again. */
+:root[data-theme="textmode"] {
+  color-scheme: dark;
+  --tm-blue: #0c2066; --tm-blue-hi: #0e2575; --tm-blue-lo: #0a1b58; --tm-ink: #05163f;
+  --tm-cyan: #55eaff; --tm-frame: #7fe9ff; --tm-yellow: #ffe45c; --tm-white: #e8edff; --tm-grey: #c3c7d6;
+  --bg: var(--tm-blue);
+  --panel: var(--tm-blue-hi);
+  --sidebar: var(--tm-blue-lo);
+  --text: var(--tm-white);
+  --muted: #a9b8ee;
+  --faint: #8a9bd9;
+  --dot-idle: var(--tm-white);
+  --border: #5f7ad8;
+  --accent: var(--tm-cyan);
+  --accent-text: var(--tm-ink);
+  --accent-soft: #1b3c9e;
+  --ok: #72ff8f;
+  --warn: var(--tm-yellow);
+  --warn-soft: #3d2c06;
+  --err: #ff7070;
+  --unread: #ff7070;
+  --ic-default: #e8edff; --ic-red: #ff7070; --ic-orange: #ffa45c; --ic-yellow: #ffe45c; --ic-green: #72ff8f;
+  --ic-teal: #4ff0d0; --ic-blue: #8fb4ff; --ic-violet: #c9a2ff; --ic-pink: #ff8fd0;
+  --err-soft: #4a1030;
+  --on-err: var(--tm-ink);
+  --code: #08184d;
+  --shadow: 6px 6px 0 rgb(0 0 0 / 55%);
+  --radius: 0px;
+  /* Its own: the frames' double line, and the yellow that marks. */
+  --line: var(--tm-frame);
+  --hi: var(--tm-yellow);
+}
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -1839,4 +1873,190 @@ a.kb-key:hover { color: var(--accent); }
   .kb-wrap.chosen { grid-template-columns: minmax(0, 1fr); padding: 12px 16px; }
   .kb-wrap.chosen .kb-cols { display: none; }
   .kb-detail { position: static; max-height: none; }
+}
+
+/* The key bar (app.js keybarKeys) shows in Textmode alone. */
+.keybar { display: none; }
+
+/* Textmode: what its tokens alone cannot say. Square everywhere, framed in
+   double lines, with hard drop shadows; the selection a bar in inverse
+   video; a status a character; the agent's title bar cyan; dialogs and an
+   approval waiting grey boxes. The title bar and the grey boxes redefine
+   the tokens for all inside them, so what they hold (chips, buttons, a
+   menu) follows without rules of its own. Names people gave (agents,
+   teams, isolations) keep their case. */
+:root[data-theme="textmode"] body { font: 14px/1.5 var(--mono); }
+:root[data-theme="textmode"] *, :root[data-theme="textmode"] *::before, :root[data-theme="textmode"] *::after { border-radius: 0 !important; }
+:root[data-theme="textmode"] :focus-visible { outline: 1px dashed var(--hi); outline-offset: 1px; }
+:root[data-theme="textmode"] ::selection { background: var(--hi); color: var(--tm-ink); }
+:root[data-theme="textmode"] .fv-crumbs .when { font-family: inherit; }
+@keyframes tm-blink { 50% { opacity: .25; } }
+
+/* Frames: the sidebar, the main window and the drawer, one double line
+   between each. */
+:root[data-theme="textmode"] .sidebar { border: 3px double var(--line); }
+:root[data-theme="textmode"] .main { border: 3px double var(--line); border-left: 0; }
+:root[data-theme="textmode"] .bm-drawer { border: 3px double var(--line); border-left: 0; }
+
+/* Sidebar */
+:root[data-theme="textmode"] .brand { padding: 10px 12px 8px; border-bottom: 1px solid var(--border); }
+:root[data-theme="textmode"] .brand .brand-name { padding: 0 6px; background: var(--hi); color: var(--tm-ink); letter-spacing: .12em; text-transform: uppercase; }
+:root[data-theme="textmode"] .new-agent { margin: 8px 8px 6px; padding: 5px 10px; border: 0; color: var(--hi); }
+:root[data-theme="textmode"] .new-agent::before { content: "[ "; color: var(--muted); }
+:root[data-theme="textmode"] .new-agent::after { content: " ]"; color: var(--muted); }
+:root[data-theme="textmode"] .new-agent:hover, :root[data-theme="textmode"] .new-agent.active { background: var(--accent); color: var(--accent-text); }
+:root[data-theme="textmode"] .new-agent:hover::before, :root[data-theme="textmode"] .new-agent:hover::after,
+:root[data-theme="textmode"] .new-agent.active::before, :root[data-theme="textmode"] .new-agent.active::after { color: inherit; }
+:root[data-theme="textmode"] .agent:hover, :root[data-theme="textmode"] .team-head:hover { background: var(--accent-soft); }
+:root[data-theme="textmode"] .agent .name .age.unread { padding: 0 4px; background: var(--unread); color: var(--tm-ink); }
+:root[data-theme="textmode"] .team-toggle { color: var(--hi); }
+:root[data-theme="textmode"] .sortable > .divider::before { border-top-style: dashed; }
+:root[data-theme="textmode"] .side-foot button:hover, :root[data-theme="textmode"] .side-foot button.active { background: var(--accent); color: var(--accent-text); }
+
+/* A status, as a character: the dot's color is the character's. */
+:root[data-theme="textmode"] .dot {
+  width: auto; min-width: 1.1em; height: auto; margin-top: 0; border: 0; background: none;
+  color: var(--faint); font: 700 12px/1.75 var(--mono); text-align: center;
+}
+:root[data-theme="textmode"] .dot::before { content: "·"; }
+:root[data-theme="textmode"] .dot.idle { color: var(--dot-idle); }
+:root[data-theme="textmode"] .dot.idle::before { content: "■"; }
+:root[data-theme="textmode"] .dot.parked { color: var(--muted); }
+:root[data-theme="textmode"] .dot.parked::before { content: "□"; }
+:root[data-theme="textmode"] .dot.working, :root[data-theme="textmode"] .dot.starting { color: var(--ok); animation: tm-blink 1s steps(1) infinite; }
+:root[data-theme="textmode"] .dot.working::before, :root[data-theme="textmode"] .dot.starting::before { content: "►"; }
+:root[data-theme="textmode"] .dot.blocked { color: var(--warn); }
+:root[data-theme="textmode"] .dot.blocked::before { content: "!"; }
+:root[data-theme="textmode"] .dot.interrupted { color: var(--warn); }
+:root[data-theme="textmode"] .dot.interrupted::before { content: "‖"; }
+:root[data-theme="textmode"] .dot.error { color: var(--err); }
+:root[data-theme="textmode"] .dot.error::before { content: "×"; }
+:root[data-theme="textmode"] .dot.on { color: var(--ok); }
+:root[data-theme="textmode"] .dot.bad { color: var(--warn); }
+:root[data-theme="textmode"] .dot.on::before, :root[data-theme="textmode"] .dot.bad::before { content: "■"; }
+:root[data-theme="textmode"] .team-dots { gap: 0; }
+:root[data-theme="textmode"] .team-dots .dot { min-width: .9em; font-size: 10px; }
+/* Radio choices drawn as dots are ( ) and (•). */
+:root[data-theme="textmode"] .skill-pick .dot, :root[data-theme="textmode"] .skill-pick.on .dot,
+:root[data-theme="textmode"] .admin-prov .radio, :root[data-theme="textmode"] .admin-prov.on .radio {
+  width: auto; height: auto; border: 0; background: none; color: var(--faint); font: 700 13px/1 var(--mono); white-space: pre;
+}
+:root[data-theme="textmode"] .skill-pick .dot::before, :root[data-theme="textmode"] .admin-prov .radio::before { content: "( )"; }
+:root[data-theme="textmode"] .skill-pick.on .dot, :root[data-theme="textmode"] .admin-prov.on .radio { color: var(--accent); }
+:root[data-theme="textmode"] .skill-pick.on .dot::before, :root[data-theme="textmode"] .admin-prov.on .radio::before { content: "(•)"; }
+
+/* What is chosen is a bar in inverse video: the open agent, a settings
+   page's item, a completion's or a dropdown's active choice. */
+:root[data-theme="textmode"] .agent.selected, :root[data-theme="textmode"] .team-head.selected,
+:root[data-theme="textmode"] .master-item.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+:root[data-theme="textmode"] .agent.selected :is(.meta, .meta .problem, .meta .askn, .meta .askw, .name .age, .name .mark, .tasks-marks, .dot),
+:root[data-theme="textmode"] .team-head.selected .team-toggle,
+:root[data-theme="textmode"] .master-item.on :is(.item-sub, .item-side, .label, .state, .dot) { color: var(--accent-text); }
+:root[data-theme="textmode"] .agent.admin-row.selected { background: var(--warn); color: var(--tm-ink); box-shadow: none; }
+:root[data-theme="textmode"] .agent.admin-row.selected :is(.meta, .admin-icon, .dot) { color: var(--tm-ink); }
+:root[data-theme="textmode"] .complete-item.active, :root[data-theme="textmode"] .dropdown-option.active { background: var(--accent); color: var(--accent-text); }
+:root[data-theme="textmode"] .complete-item.active :is(.ci-name, .ci-hint, .ci-desc, .ci-tag) { color: inherit; }
+:root[data-theme="textmode"] .dropdown-option[aria-selected="true"]:not(.active) { color: var(--hi); }
+
+/* Buttons stand out of the page on a hard shadow, and go down into it when
+   pressed. */
+:root[data-theme="textmode"] .btn, :root[data-theme="textmode"] .icon-btn {
+  border-color: transparent; background: var(--accent-soft); box-shadow: 3px 3px 0 rgb(0 0 0 / 50%);
+}
+:root[data-theme="textmode"] .btn.primary, :root[data-theme="textmode"] .icon-btn.on { background: var(--accent); color: var(--accent-text); }
+:root[data-theme="textmode"] .btn.primary.danger { background: var(--err); color: var(--on-err); }
+:root[data-theme="textmode"] .btn.ghost { background: transparent; box-shadow: none; }
+:root[data-theme="textmode"] :is(.btn, .icon-btn):hover:not(:disabled) { border-color: transparent; background: var(--text); color: var(--panel); }
+:root[data-theme="textmode"] :is(.btn, .icon-btn):active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 1px 1px 0 rgb(0 0 0 / 50%); }
+:root[data-theme="textmode"] .btn.ghost:active:not(:disabled) { box-shadow: none; }
+
+/* The agent's title bar: cyan, its text ink. */
+:root[data-theme="textmode"] .topbar {
+  --panel: var(--tm-cyan); --bg: #8ff2ff; --sidebar: #3fd6ec; --code: #3fd6ec;
+  --text: var(--tm-ink); --muted: #123a72; --faint: #1f4f8a; --border: #2bb6cc;
+  --accent: var(--tm-ink); --accent-text: var(--tm-cyan); --accent-soft: #3fd6ec;
+  --ok: #075c22; --warn: var(--tm-ink); --warn-soft: var(--tm-yellow); --err: var(--tm-ink); --err-soft: #ff7070; --on-err: var(--tm-ink);
+  --line: var(--tm-ink); --hi: var(--tm-ink);
+  background: var(--panel); color: var(--text); border-bottom: 0;
+}
+:root[data-theme="textmode"] .topbar h1 { letter-spacing: .03em; }
+:root[data-theme="textmode"] .more-menu .btn { background: transparent; box-shadow: none; }
+
+/* Windows that open over the page: framed in double lines. */
+:root[data-theme="textmode"] :is(.complete, .popover, .more-menu, .dropdown-list, .icon-pop, .kb-detail) { border: 3px double var(--line); }
+
+/* Dialogs, and an approval or question waiting: grey boxes, ink on grey. */
+:root[data-theme="textmode"] :is(.dialog, .approval.asking) {
+  --panel: var(--tm-grey); --bg: #e6e8f0; --sidebar: #b5b9ca; --code: #b3b8cb;
+  --text: var(--tm-ink); --muted: #353c5c; --faint: #565d80; --border: #6a7096; --dot-idle: var(--tm-ink);
+  --accent: #10287a; --accent-text: #ffffff; --accent-soft: #a9b0cc;
+  --ok: #0b6b2b; --warn: #6e4600; --warn-soft: #e9dca6; --err: #a3001f; --err-soft: #f1c9cf; --on-err: #ffffff;
+  --line: var(--tm-ink); --hi: #10287a;
+  background: var(--panel); color: var(--text); border: 3px double var(--line);
+}
+:root[data-theme="textmode"] .dialog h3 { text-align: center; }
+:root[data-theme="textmode"] .dialog::backdrop { background: repeating-conic-gradient(rgb(0 0 0 / 40%) 0 25%, rgb(0 0 0 / 20%) 0 50%) 0 0 / 4px 4px; }
+/* The approval's title sits in its top frame, like a dialog's; what it
+   would run is shown on the screen's own blue. */
+:root[data-theme="textmode"] .approval.asking {
+  position: relative; align-self: center; width: min(100%, 640px); margin-top: 10px; padding: 20px 16px 14px;
+  box-shadow: var(--shadow);
+}
+:root[data-theme="textmode"] .approval.asking > .head {
+  position: absolute; top: -.8em; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px);
+  padding: 0 8px; background: var(--panel); color: var(--text); font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:root[data-theme="textmode"] .approval.asking .what { padding: 6px 10px; background: var(--tm-blue); color: var(--tm-white); }
+:root[data-theme="textmode"] .approval.asking .what::before { content: "C:\\> "; color: #a9b8ee; }
+:root[data-theme="textmode"] .approval.asking .actions { justify-content: center; margin-top: 12px; }
+
+/* Conversation */
+:root[data-theme="textmode"] :is(.msg-user, .msg-cron) { position: relative; margin-top: 8px; padding-top: 14px; border: 1px solid var(--border); }
+:root[data-theme="textmode"] .msg-user::before {
+  content: "You"; position: absolute; top: -.8em; left: 10px; padding: 0 4px;
+  background: var(--panel); color: var(--hi); font-size: 12px; font-weight: 700; line-height: 1.5;
+}
+:root[data-theme="textmode"] .msg-agent .who { color: var(--accent); letter-spacing: .03em; }
+:root[data-theme="textmode"] .msg-agent .who .stamp { letter-spacing: 0; }
+:root[data-theme="textmode"] .msg-agent.live .text::after { content: "█"; color: var(--hi); animation: tm-blink 1s steps(1) infinite; }
+:root[data-theme="textmode"] .text code { padding: 0 2px; background: none; color: var(--hi); }
+:root[data-theme="textmode"] .text pre.code { box-shadow: 4px 4px 0 rgb(0 0 0 / 45%); }
+:root[data-theme="textmode"] .text pre.code code { color: inherit; }
+:root[data-theme="textmode"] .tool { border: 0; background: var(--code); }
+:root[data-theme="textmode"] .tool pre, :root[data-theme="textmode"] .tools-body { border-top: 1px dashed var(--border); }
+:root[data-theme="textmode"] .tool pre.tin { background: none; }
+:root[data-theme="textmode"] .tool pre.tin.shell::before { content: "C:\\> "; }
+:root[data-theme="textmode"] .steps-body { border-left-style: dashed; border-left-width: 1px; }
+
+/* Composer: a prompt before the box. */
+:root[data-theme="textmode"] .composer-row::before { content: "C:\\>"; flex: none; align-self: center; color: var(--muted); }
+:root[data-theme="textmode"] .composer textarea { border-color: transparent; background: var(--code); caret-color: var(--hi); }
+:root[data-theme="textmode"] .composer textarea:focus { border-color: var(--accent); }
+:root[data-theme="textmode"] .status-line .sl-dir { color: var(--hi); }
+:root[data-theme="textmode"] .status-line .sl-items > span::before { color: var(--border); }
+
+/* Kanban: cards lie flat; the open one stands up. */
+:root[data-theme="textmode"] .kb-card { box-shadow: none; }
+:root[data-theme="textmode"] .kb-card.on { box-shadow: 4px 4px 0 rgb(0 0 0 / 50%); }
+
+/* The key bar, on black along the foot, where there is a keyboard and the
+   width for it; the page is its height shorter. */
+@media (hover: hover) and (pointer: fine) and (min-width: 761px) {
+  :root[data-theme="textmode"] .app { height: calc(100dvh - 24px); }
+  :root[data-theme="textmode"] .keybar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; height: 24px;
+    display: flex; align-items: center; gap: 12px; padding: 0 8px; overflow: hidden;
+    background: #000; font-size: 12px; white-space: nowrap; user-select: none;
+  }
+  :root[data-theme="textmode"] .keybar .k { margin-right: 3px; color: #fff; font-weight: 700; }
+  :root[data-theme="textmode"] .keybar .l { padding: 0 4px; background: var(--tm-cyan); color: var(--tm-ink); }
+}
+@media (max-width: 760px) {
+  :root[data-theme="textmode"] .main { border-left: 3px double var(--line); }
+  :root[data-theme="textmode"] .composer-row::before { content: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="textmode"] :is(.dot.working, .dot.starting), :root[data-theme="textmode"] .msg-agent.live .text::after { animation: none; }
+  :root[data-theme="textmode"] :is(.btn, .icon-btn):active:not(:disabled) { transform: none; }
 }

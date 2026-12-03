@@ -1440,7 +1440,7 @@ function renderSidebar() {
   // Polling redraws the sidebar: the list stays where it was scrolled.
   const scrolled = el.querySelector('.agent-list')?.scrollTop || 0
   el.replaceChildren(
-    h('div', { class: 'brand' }, 'psps', h('span', { class: 'count' }, `${live.length} agent${live.length === 1 ? '' : 's'}`),
+    h('div', { class: 'brand' }, h('span', { class: 'brand-name' }, 'psps'), h('span', { class: 'count' }, `${live.length} agent${live.length === 1 ? '' : 's'}`),
       h('button', { class: 'add-divider', title: 'Add a divider at the bottom; hold it to move it', 'aria-label': 'Add a divider', onclick: addDivider },
         icon('separator-horizontal')),
       h('button', { class: 'brand-settings', title: 'Settings', 'aria-label': 'Settings', onclick: openSettings }, icon('settings'))),
@@ -8060,6 +8060,14 @@ const shortcuts = [
   ['g then i / s / a', 'Go to Isolations / Services / Accounts'],
 ]
 
+// The key bar: the keys most used, along the foot of the page, the way a
+// text-mode program lists its own. Always in the page; the stylesheet shows
+// it in the Textmode theme alone, and only where there is a keyboard. It
+// names keys and does nothing itself: ? lists them all.
+const keybarKeys = [['?', 'Help'], ['/', 'Write'], ['j k', 'Agent'], ['n', 'New'], ['m', 'Mail'], ['c', 'Cron'], ['t', 'TODO'], ['x', 'Archive'], [']', 'Drawer'], ['Esc', 'Stop']]
+document.body.append(h('div', { class: 'keybar', 'aria-hidden': 'true' },
+  keybarKeys.map(([k, what]) => h('span', null, h('span', { class: 'k' }, k), h('span', { class: 'l' }, what)))))
+
 function showShortcuts() {
   if (document.querySelector('dialog[open]')) return
   ask({
@@ -8087,7 +8095,10 @@ async function askStop(a) {
 
 // ---- Settings: this browser's own; the theme is the system's, or one picked.
 
-const THEMES = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]
+// Textmode is never the system's: it is only ever picked.
+const THEMES = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark'], ['textmode', 'Textmode']]
+// Each picked theme's color for the browser's bar: its page's background.
+const themeBars = { light: '#f7f7f9', dark: '#121216', textmode: '#0c2066' }
 function savedTheme() {
   try { const t = localStorage.getItem('psps.theme'); return THEMES.some(([v]) => v === t) ? t : 'system' } catch { return 'system' }
 }
@@ -8099,7 +8110,7 @@ function applyTheme(theme) {
   else document.documentElement.dataset.theme = theme
   for (const [m, media, content] of themeMetas) {
     if (theme === 'system') { m.setAttribute('media', media); m.content = content }
-    else { m.removeAttribute('media'); m.content = theme === 'dark' ? '#121216' : '#f7f7f9' }
+    else { m.removeAttribute('media'); m.content = themeBars[theme] }
   }
 }
 applyTheme(savedTheme())
