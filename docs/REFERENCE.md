@@ -2,6 +2,8 @@
 
 Everything psps does, and how. The [README](../README.md) is the tour; this
 is the manual.
+What depends on the agent CLI (Claude Code, Codex) is in
+[What each agent CLI supports](CLI-SUPPORT.md).
 
 ## Install
 
