@@ -1895,7 +1895,7 @@ a.kb-key:hover { color: var(--accent); }
 :root[data-theme="textmode"] body { font: 14px/1.5 var(--mono); }
 :root[data-theme="textmode"] *, :root[data-theme="textmode"] *::before, :root[data-theme="textmode"] *::after { border-radius: 0 !important; }
 :root[data-theme="textmode"] :focus-visible { outline: 1px dashed var(--hi); outline-offset: 1px; }
-:root[data-theme="textmode"] ::selection { background: var(--hi); color: var(--tm-ink); }
+:root[data-theme="textmode"] ::selection { background: var(--hi); color: var(--accent-text); }
 :root[data-theme="textmode"] .fv-crumbs .when { font-family: inherit; }
 @keyframes tm-blink { 50% { opacity: .25; } }
 
