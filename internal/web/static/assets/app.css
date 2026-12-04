@@ -1663,9 +1663,11 @@ kbd {
 .sa-chip.blocked, .sa-chip.interrupted { color: var(--warn); background: var(--warn-soft); }
 .sa-chip.error { color: var(--err); background: var(--err-soft); }
 .sa-crumbs .who { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.sa-crumbs .sid { flex: none; color: var(--muted); user-select: all; }
 .sa-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--panel); }
 .sa-inner { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 10px; font-size: 14px; }
 .sa-inner .msg-user-row, .sa-inner .msg-user { max-width: 92%; }
+.sa-inner .msg-edit { width: 92%; }
 .sa-inner .empty { margin-top: 30%; }
 .sa-comp { flex: none; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
 .sa-comp .status-line { margin-bottom: 5px; }

@@ -630,16 +630,26 @@ function apply(c, e) {
 // earlier message of its own (the daemon has the last word).
 const rewindable = (a) => !a.archived_at && ['idle', 'interrupted', 'error'].includes(a.state?.status || 'idle') && !a.state?.queued
 
+// redrawEdited redraws where agent id's conversation is drawn: the drawer's
+// for the subagent open there, the page's for any other.
+function redrawEdited(id, forceBottom) {
+  if (id && id === S.sub) { if (forceBottom) subStick = true; renderSubChat() }
+  else renderConvo(forceBottom)
+}
+
 function startEdit(a, en) {
+  const was = S.edit?.agent
   S.edit = { agent: a.id, id: en.id, text: en.text }
-  renderConvo()
-  const ta = document.querySelector('#convo-inner .edit-box')
+  if (was && was !== a.id) redrawEdited(was)
+  redrawEdited(a.id)
+  const ta = document.querySelector(a.id === S.sub ? '.sa-inner .edit-box' : '#convo-inner .edit-box')
   if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length) }
 }
 
 function cancelEdit() {
+  const id = S.edit?.agent
   S.edit = null
-  renderConvo()
+  redrawEdited(id)
 }
 
 async function resend(a, en) {
@@ -650,7 +660,7 @@ async function resend(a, en) {
   renderConvo()
   const ok = await guarded(async () => { await api('POST', `/v1/agents/${encodeURIComponent(a.id)}/rewind`, { event: en.id, text }); return true })
   if (S.edit === ed) S.edit = ok ? null : { ...ed, sending: false }
-  renderConvo(ok)
+  redrawEdited(a.id, ok)
 }
 
 const decisionText = (d) => ({ accept: 'accepted', decline: 'declined', cancel: 'declined, turn stopped', void: 'the process ended' })[d] || d
@@ -3466,7 +3476,7 @@ function entryView(en, a, frozen) {
       if (!frozen && S.edit?.agent === a.id && S.edit.id === en.id) return editView(en, a)
       const bubble = h('div', { class: 'msg-user text', 'data-fold': `${a.id}:${en.id || en.time}` }, h('div', { class: 'msg-body' }, richText(en.text)))
       // One copied from the agent forked (src below zero) is not its CLI's to go back to.
-      const edit = !frozen && en.id && en.src > 0 && rewindable(a) && !a.side_of
+      const edit = !frozen && en.id && en.src > 0 && rewindable(a)
         ? h('button', { class: 'edit-msg', title: 'Edit and resend: the agent goes back to here', 'aria-label': 'Edit message', onclick: () => startEdit(a, en) }, icon('pencil'))
         : null
       return h('div', { class: 'msg-user-row', 'data-ev': en.id }, !frozen && en.id ? bmMark(a, en.id) : null, edit, stamp(en.time), bubble)
@@ -7794,6 +7804,7 @@ function openSub(id) {
 
 // dropSub lets go of the one open, its stream and its message box.
 function dropSub() {
+  if (S.edit && S.edit.agent === S.sub) S.edit = null
   S.sub = null
   S.subComposerFor = null
   if (S.subEs) S.subEs.close()
@@ -7857,10 +7868,14 @@ function renderSubChat() {
   const from = agentById(a.side_of)
   pane.querySelector('.sa-crumbs').replaceChildren(
     h('span', { class: 'who' }, 'btw'),
+    h('span', { class: 'sid', title: a.id }, shownID(a)),
     h('span', { class: 'cp' }, `of ${from ? shownID(from) : a.side_of} · ${a.isolation}`),
     ...(a.last_message_at ? [h('span', { class: 'when' }, msgAge(a.last_message_at))] : []))
   const box = pane.querySelector('.sa-body')
   const inner = box.firstChild
+  // A message being edited keeps its caret through a redraw of its own.
+  const typing = document.activeElement?.classList.contains('edit-box') && inner.contains(document.activeElement) ? document.activeElement : null
+  const sel = typing && [typing.selectionStart, typing.selectionEnd]
   const c = convo(a.id)
   const all = groupTools(c.entries)
   const items = all.slice(-subShown).map((en) => drawEntry(en, a)).filter(Boolean)
@@ -7878,6 +7893,8 @@ function renderSubChat() {
     if (node === at) at = at.nextSibling
     else inner.insertBefore(node, at)
   }
+  const ta = typing && inner.querySelector('.edit-box')
+  if (ta && ta !== typing) { ta.focus({ preventScroll: true }); ta.setSelectionRange(...sel) }
   if (subStick) box.scrollTop = box.scrollHeight
   const slot = pane.querySelector('.sa-comp-slot')
   if (S.subComposerFor !== a.id) { slot.replaceChildren(subComposer(a)); S.subComposerFor = a.id }

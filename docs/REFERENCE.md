@@ -335,7 +335,9 @@ what is typed there works the same.
   the agent's own conversation is left as it was (the question is not put
   in it). A subagent is the agent's alone: it is in no list nor team, only
   in the web UI's drawer, under Subagents, where it opens as a conversation
-  of its own with a message box of its own (the TUI does not show them).
+  of its own with a message box of its own (the TUI does not show them),
+  headed by its ID (`<agent>-xxxx`), and a message sent there can be
+  edited and resent as in any agent's.
   Its conversation starts with a line saying where it was forked, not a
   copy. Autocompact compacts it like any agent. It is deleted, never kept
   archived: from the drawer, and with the agent when that one is archived,
