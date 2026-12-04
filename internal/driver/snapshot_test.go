@@ -20,7 +20,7 @@ func TestSnapshotHasEveryField(t *testing.T) {
 	}{
 		// agent, opts, host, held: set on a fresh driver by its caller.
 		{base{}, []string{"agent", "opts", "forkOf", "host", "alive", "busy", "starting", "blocked", "interrupted", "errText", "lastStderr", "restart", "held", "status"}},
-		{claude{}, []string{"base", "sessionID", "sessionUsed", "gen", "pendingTurns", "tasks", "queue", "pending", "stop", "stopping", "ctlSeq", "streamMsg",
+		{claude{}, []string{"base", "sessionID", "sessionUsed", "gen", "pendingTurns", "tasks", "tk", "queue", "pending", "stop", "stopping", "ctlSeq", "streamMsg",
 			"prompts", "lastEntry", "compacted", "rewind", "going", "forking", "noted", "asked", "commands", "models", "terminal", "usage",
 			"running", "known", "switching", "refused", "sentMode", "changed"}},
 		{clPending{}, []string{"requestID", "publicID", "subtype", "input", "approval", "decision", "sent", "questions", "answers"}},

@@ -34,6 +34,7 @@ var defaultBindings = []binding{
 	{"agent_settings", []string{"ctrl+o"}, "global", "agent settings (model, effort, approvals)"},
 	{"approvals", []string{"ctrl+a"}, "global", "answer the pending approval"},
 	{"interrupt", []string{"ctrl+x"}, "global", "interrupt the running turn"},
+	{"tasks", []string{"ctrl+t"}, "global", "what the open agent runs in the background, and its output"},
 
 	{"up", []string{"up", "k"}, "list", "move up"},
 	{"down", []string{"down", "j"}, "list", "move down"},

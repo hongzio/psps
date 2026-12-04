@@ -1673,9 +1673,9 @@ kbd {
 .sa-comp .status-line { margin-bottom: 5px; }
 .sa-comp textarea { font-size: 14px; }
 .sa-stop[hidden] { display: none; }
-/* Four tabs in a narrow drawer: those not chosen show their icon alone. */
+/* Five tabs in a narrow drawer: those not chosen show their icon alone. */
 .bm-drawer { container-type: inline-size; }
-@container (max-width: 480px) {
+@container (max-width: 560px) {
   .dr-tab:not([aria-selected="true"]) .dr-label { display: none; }
 }
 
@@ -2069,3 +2069,48 @@ a.kb-key:hover { color: var(--accent); }
   :root[data-theme="textmode"] :is(.dot.working, .dot.starting), :root[data-theme="textmode"] .msg-agent.live .text::after { animation: none; }
   :root[data-theme="textmode"] :is(.btn, .icon-btn):active:not(:disabled) { transform: none; }
 }
+
+/* Tasks: the drawer's fifth tab. What the open agent runs in the
+   background, and what ended since a turn it was sent; under the list, the
+   output of the one chosen. */
+.tk-list { flex: none; max-height: 40%; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--border); }
+.tk-row {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 8px; align-items: start; width: 100%; padding: 7px 8px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.tk-row:hover { background: var(--border); }
+.tk-row.on { background: var(--panel); box-shadow: 0 0 0 1px var(--border); }
+.tk-row .icon { width: 14px; height: 14px; margin-top: 3px; color: var(--accent); }
+.tk-row.ended .icon, .tk-row.ended .tk-d { color: var(--muted); }
+.tk-desc { min-width: 0; display: flex; flex-direction: column; }
+.tk-d { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-k { font-size: 12px; color: var(--muted); }
+.tk-st { font-family: var(--mono); font-size: 11.5px; padding-top: 2px; color: var(--muted); }
+.tk-st.run { color: var(--ok); }
+.tk-st.run::before { content: "● "; }
+.tk-st.fail { color: var(--err); }
+.tk-log { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 10px; position: relative; }
+.tk-log[hidden], .tk-files[hidden], .tk-note[hidden], .tk-cut[hidden], .tk-empty[hidden], .tk-new[hidden], .tk-text[hidden] { display: none; }
+.tk-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.tk-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13.5px; }
+.tk-head .bm-x { margin-left: 0; }
+.tk-files { display: flex; flex-wrap: wrap; gap: 4px; }
+.tk-file {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--panel); color: var(--muted); font: 12px var(--mono); cursor: pointer;
+}
+.tk-file[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.tk-note { font-size: 12.5px; line-height: 1.45; background: var(--warn-soft); color: var(--warn); border-radius: 7px; padding: 7px 10px; overflow-wrap: anywhere; }
+.tk-cut { font-size: 12.5px; color: var(--muted); }
+.tk-body { flex: 1; min-height: 120px; overflow: auto; overscroll-behavior: contain; background: var(--code); border-radius: 8px; padding: 8px 10px; }
+.tk-text { margin: 0; font-size: 12px; line-height: 1.55; white-space: pre; }
+.tk-body.wrap .tk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tk-empty { color: var(--muted); font-size: 13px; line-height: 1.5; padding: 16px 4px; }
+.tk-new {
+  position: absolute; right: 22px; bottom: 44px; padding: 5px 12px; border: 0; border-radius: 14px; background: var(--accent);
+  color: var(--accent-text); font: 600 12px inherit; box-shadow: var(--shadow); cursor: pointer;
+}
+.tk-foot { font: 11.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.tasks-pop .task { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
+.tasks-pop .task:hover:not(:disabled) { background: var(--border); }
+.tasks-pop .task:disabled { cursor: default; }

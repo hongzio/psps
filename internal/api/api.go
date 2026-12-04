@@ -1133,3 +1133,34 @@ type CheckTask struct {
 type KanbanText struct {
 	Text string `json:"text"`
 }
+
+// TaskOutputMax is the most of a background task's output sent at once: the
+// end of it, where there is more.
+const TaskOutputMax = 1 << 20
+
+// TaskOutput is what one of an agent's background tasks wrote, read from
+// the file in its isolation that the agent's CLI keeps it in, or another
+// file the task's processes write to.
+type TaskOutput struct {
+	Task driver.Task `json:"task"`
+	// Path is the file read; Size and MTime are of it whole.
+	Path  string    `json:"path"`
+	Size  int64     `json:"size"`
+	MTime time.Time `json:"mtime"`
+	// From is where in the file Text starts: past its start where the file
+	// is larger than TaskOutputMax, or at the offset asked for, to read
+	// only what was added since.
+	From int64  `json:"from"`
+	Text string `json:"text"`
+	// To is where in the file Text ends: the offset to read on from.
+	To int64 `json:"to"`
+	// Rendered: Text is the file made readable (a subagent's transcript),
+	// not the file itself; it is the end of it whole each time.
+	Rendered bool `json:"rendered,omitempty"`
+	// Running: a process of the task is alive. Writes are the files its
+	// processes write their output to besides Path, a log file or
+	// /dev/null: where a command sent what it prints. Known only while it
+	// runs, and only in a Linux isolation.
+	Running bool     `json:"running,omitempty"`
+	Writes  []string `json:"writes,omitempty"`
+}

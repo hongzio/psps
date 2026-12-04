@@ -230,6 +230,9 @@ func (m *Model) renderMain(w, h int) string {
 		}
 	}
 	if _, ok := m.agent(m.openID); ok {
+		if m.tasks != nil && m.tasks.agent == m.openID {
+			return m.renderTasks(w, h)
+		}
 		return m.renderAgent(w)
 	}
 	return m.renderLanding()
@@ -337,8 +340,8 @@ func (m *Model) renderAgent(w int) string {
 		parts = append(parts, th.dim.Render(fmt.Sprintf("  %s save · %s close · ←/→ change", k.Label("submit"), k.Label("back"))))
 	}
 
-	if l := tasksLine(a, w); l != "" {
-		parts = append(parts, th.user.Render(l))
+	if hint := "  " + k.Label("tasks") + " output"; tasksLine(a, w) != "" {
+		parts = append(parts, th.user.Render(tasksLine(a, max(w-ansi.StringWidth(hint), 10)))+th.dim.Render(hint))
 	}
 	inRule := th.rule
 	if m.focus == focusInput {

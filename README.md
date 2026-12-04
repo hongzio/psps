@@ -80,7 +80,8 @@ the agent until its next turn.
 `psps tui`
 
 Agents on the left, the conversation in the middle, settings behind
-`ctrl+o`. `ctrl+a` answers an approval. Every key can be rebound.
+`ctrl+o`. `ctrl+a` answers an approval, `ctrl+t` shows what runs in the
+background. Every key can be rebound.
 
 </td>
 <td width="33%" valign="top">
@@ -125,6 +126,9 @@ The web's drawer on the right (`]`) keeps what you'll want again:
   agent names in its reply is a link to the file.
 - 🧵 **Subagents.** Every agent's `/btw` asides, the open agent's first.
   Move one out with ↖ to make it an agent of its own.
+- 🖥️ **Tasks.** The shells and subagents the agent runs in the background,
+  and what they print, followed as they run. A shell that sends its output
+  to a log file shows that file.
 
 Settings (the gear by the sidebar) has **Autocompact**, which sends
 `/compact` to an agent that has sat idle for N minutes, and **Admin mode**:

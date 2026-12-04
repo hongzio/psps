@@ -926,7 +926,8 @@ func TestClaudeCountsWhatRunsInTheBackground(t *testing.T) {
 	if st := c.State(); st.Busy || st.Background != 2 {
 		t.Fatalf("after the turn: %+v", st)
 	}
-	want := []Task{{Kind: TaskShell, Description: "tests"}, {Kind: TaskAgent, Description: "audit", Subagent: "general-purpose"}}
+	want := []Task{{Kind: TaskShell, Description: "tests", ID: "b1", Output: "/tmp/claude-*/*/s1/tasks/b1.output"},
+		{Kind: TaskAgent, Description: "audit", Subagent: "general-purpose", ID: "a2", Output: "/tmp/claude-*/*/s1/tasks/a2.output"}}
 	if st := c.State(); !reflect.DeepEqual(st.Tasks, want) {
 		t.Fatalf("tasks %+v", st.Tasks)
 	}
@@ -981,5 +982,56 @@ func TestLoginHintPointsAtTheMacForAHostAgent(t *testing.T) {
 	c.OnHost()
 	if h := c.loginHint(Claude); strings.Contains(h, "psps iso login") || !strings.Contains(h, "/login") {
 		t.Fatalf("a host agent: %q", h)
+	}
+}
+
+// Claude names each task's output file in the tool result that starts it,
+// and in its notification; the others are in the same folder. A task that
+// ended is kept, with how it ended, until a turn the agent was sent after
+// it ended ends: not the turn claude starts itself to hear of it.
+func TestClaudeKeepsTasksOutputAndThoseThatEnded(t *testing.T) {
+	c := newClaude("a1", "", Options{})
+	tp := &tape{}
+	tp.started()
+	tp.in(`{"type":"user","message":{"role":"user","content":"go"}}`)
+	tp.out(`{"type":"system","subtype":"init","session_id":"s1"}`)
+	tp.out(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"tests"},{"task_id":"a2","task_type":"local_agent","description":"audit"}]}`)
+	tp.out(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"Command running in background with ID: b1. Output is being written to: /tmp/claude-1000/-w/s1/tasks/b1.output. You will be notified."}]}}`)
+	tp.out(`{"type":"result","subtype":"success","queued_turn_count":0}`)
+	feed(c, tp.recs)
+	st := c.State()
+	if len(st.Tasks) != 2 || st.Tasks[0].Output != "/tmp/claude-1000/-w/s1/tasks/b1.output" || st.Tasks[1].Output != "/tmp/claude-1000/-w/s1/tasks/a2.output" || st.Ended != nil {
+		t.Fatalf("running: %+v", st)
+	}
+	// b1 ends while claude is idle; claude starts a turn to hear of it.
+	feed(c, []shimproto.Record{
+		tp.out(`{"type":"system","subtype":"task_notification","task_id":"b1","status":"failed","output_file":"/tmp/claude-1000/-w/s1/tasks/b1.output"}`),
+		tp.out(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a2"}]}`),
+		tp.out(`{"type":"system","subtype":"init","session_id":"s1"}`),
+		tp.out(`{"type":"result","subtype":"success","queued_turn_count":0}`),
+	})
+	st = c.State()
+	if len(st.Tasks) != 1 || st.Tasks[0].Description != "audit" || len(st.Ended) != 1 || st.Ended[0].ID != "b1" || st.Ended[0].Status != "failed" {
+		t.Fatalf("b1 ended, claude's own turn over: %+v", st)
+	}
+	// A turn sent after it ends: b1 goes.
+	feed(c, []shimproto.Record{
+		tp.in(`{"type":"user","message":{"role":"user","content":"next"}}`),
+		tp.out(`{"type":"system","subtype":"init","session_id":"s1"}`),
+		tp.out(`{"type":"result","subtype":"success","queued_turn_count":0}`),
+	})
+	if st := c.State(); st.Ended != nil {
+		t.Fatalf("after the next turn sent: %+v", st.Ended)
+	}
+	// The process ends: a2 ends with it, stopped.
+	feed(c, []shimproto.Record{tp.exited(143)})
+	if st := c.State(); st.Tasks != nil || len(st.Ended) != 1 || st.Ended[0].ID != "a2" || st.Ended[0].Status != "stopped" {
+		t.Fatalf("after the process: %+v", st)
+	}
+	// A snapshot keeps it all.
+	d := newClaude("a1", "", Options{})
+	d.restore(*c.snap())
+	if st := d.State(); len(st.Ended) != 1 || st.Ended[0].Output != "/tmp/claude-1000/-w/s1/tasks/a2.output" {
+		t.Fatalf("restored: %+v", st)
 	}
 }

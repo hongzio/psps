@@ -33,6 +33,7 @@ type Backend interface {
 	CreateAgent(ctx context.Context, req api.CreateAgent) (api.Agent, error)
 	Dirs(ctx context.Context, iso, typed string) (api.Dirs, error)
 	Models(ctx context.Context, iso string, kind driver.Kind) (api.Models, error)
+	TaskOutput(ctx context.Context, id, task, file string, from int64) (api.TaskOutput, error)
 	Send(ctx context.Context, id, text string) (api.Sent, error)
 	Approve(ctx context.Context, id, approval string, d driver.Decision, answers map[string]string) error
 	Interrupt(ctx context.Context, id string) error
@@ -152,6 +153,9 @@ type Model struct {
 	settings *settingsForm
 	isoPage  *isoPage
 	svcPage  *svcPage
+	// tasks is the open agent's background tasks and one's output, over
+	// its conversation.
+	tasks *tasksPage
 	// clipboard replaces the terminal clipboard (OSC 52) in tests.
 	clipboard func(string)
 }
@@ -528,6 +532,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.frame%6 == 0 {
 			cmds = append(cmds, m.fetchAgents())
 		}
+		if m.tasks != nil && m.frame%10 == 0 {
+			cmds = append(cmds, m.tasksTick())
+		}
 		if time.Since(m.lastIsoFetch) > 10*time.Second || (m.view != viewAgent && time.Since(m.lastIsoFetch) > 2*time.Second) {
 			cmds = append(cmds, m.fetchIsolations())
 		}
@@ -813,6 +820,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setFlash("forked as "+shownID(msg.agent)+"; it knows the conversation so far", false)
 		return m, m.fetchAgents()
 
+	case taskOutputMsg:
+		return m, m.takeTaskOutput(msg)
+
 	case tea.KeyMsg:
 		return m, m.handleKey(msg)
 	}
@@ -874,6 +884,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.approving {
 		return m.handleApprovalKey(msg)
 	}
+	if m.tasks != nil && m.view == viewAgent {
+		return m.handleTasksKey(msg)
+	}
 
 	// Pages that take over the main area handle their own keys first.
 	if m.view == viewNewAgent && m.newForm != nil && m.focus == focusMain {
@@ -901,6 +914,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return m.openServices()
 	case k.Is(msg, "agent_settings"):
 		return m.openSettings()
+	case k.Is(msg, "tasks"):
+		return m.openTasks()
 	case k.Is(msg, "approvals"):
 		if m.openID != "" && len(m.convo(m.openID).pending()) > 0 {
 			m.approving = true

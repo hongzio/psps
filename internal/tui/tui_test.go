@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,6 +59,10 @@ type fakeBackend struct {
 	updates []string
 	// deleted are the agents deleted, as "id purge=…".
 	deleted []string
+	// taskOut is what TaskOutput answers, by "task file"; taskReads the
+	// reads asked for, as "agent task file=… from=…".
+	taskOut   map[string]api.TaskOutput
+	taskReads []string
 	// renamed are the agents renamed, as "id name" or "id id=handle".
 	renamed []string
 	// restored are the agents restored.
@@ -75,6 +80,16 @@ func (f *fakeBackend) Agents(context.Context) ([]api.Agent, error) {
 	return append([]api.Agent(nil), f.agents...), nil
 }
 func (f *fakeBackend) Isolations(context.Context) ([]api.Isolation, error) { return f.isos, nil }
+
+func (f *fakeBackend) TaskOutput(_ context.Context, id, task, file string, from int64) (api.TaskOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.taskReads = append(f.taskReads, fmt.Sprintf("%s %s file=%s from=%d", id, task, file, from))
+	if out, ok := f.taskOut[task+" "+file]; ok {
+		return out, nil
+	}
+	return api.TaskOutput{}, errors.New("no such task")
+}
 
 // Dirs is an isolation whose home holds work/ and workspace/.
 func (f *fakeBackend) Dirs(_ context.Context, _, typed string) (api.Dirs, error) {
@@ -1321,5 +1336,47 @@ func TestSidebarSelectionWrapsAround(t *testing.T) {
 	h.key("j")
 	if h.m.sel != items[0] {
 		t.Fatalf("j at the bottom: sel %q, want the first item %q", h.m.sel, items[0])
+	}
+}
+
+// ctrl+t lists what the open agent runs in the background and shows the
+// first's output, read on from where it ended; a shell whose own output is
+// empty, its command writing to a file, shows that file; ↓ picks the next.
+func TestTasksPageShowsATasksOutput(t *testing.T) {
+	h := newHarness(t)
+	h.drainFeed()
+	as := slices.Clone(h.be.agents)
+	as[1].State.Tasks = []driver.Task{{Kind: driver.TaskShell, ID: "b1", Description: "Run the sim", Output: "/tmp/t/b1.output"},
+		{Kind: driver.TaskShell, ID: "c2", Description: "npm run dev", Output: "/tmp/t/c2.output"}}
+	as[1].State.Ended = []driver.Task{{Kind: driver.TaskShell, ID: "a3", Description: "go vet", Status: "failed", Output: "/tmp/t/a3.output"}}
+	h.send(agentsMsg{agents: as})
+	h.be.taskOut = map[string]api.TaskOutput{
+		"b1 ":             {Path: "/tmp/t/b1.output", Size: 20, From: 0, To: 20, Text: "\x1b[32mstep 1\x1b[0m\nstep 2\n", Running: true},
+		"c2 ":             {Path: "/tmp/t/c2.output", Running: true, Writes: []string{"/tmp/dev.log"}},
+		"c2 /tmp/dev.log": {Path: "/tmp/dev.log", Size: 6, To: 6, Text: "ready\n"},
+	}
+	h.key("ctrl+t")
+	view := ansi.Strip(h.m.View())
+	for _, want := range []string{"Running in the background", "Run the sim", "npm run dev", "go vet", "failed", "step 1", "step 2", "/tmp/t/b1.output"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("no %q:\n%s", want, view)
+		}
+	}
+	if got := lipgloss.Height(h.m.View()); got != 30 {
+		t.Fatalf("the view is %d lines, not the window's 30", got)
+	}
+	// Read again, it asks from where it ended.
+	h.run(h.m.tasksTick(), 0)
+	if got := h.be.taskReads[len(h.be.taskReads)-1]; got != "bbbb b1 file= from=20" {
+		t.Fatalf("read again: %s", got)
+	}
+	h.key("down")
+	view = ansi.Strip(h.m.View())
+	if !strings.Contains(view, "ready") || !strings.Contains(view, "sends its output to /tmp/dev.log") {
+		t.Fatalf("the file it writes to:\n%s", view)
+	}
+	h.key("esc")
+	if strings.Contains(ansi.Strip(h.m.View()), "Running in the background") {
+		t.Fatal("esc leaves the page open")
 	}
 }

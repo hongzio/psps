@@ -136,6 +136,9 @@ type State struct {
 	Background int `json:"background,omitempty"`
 	// Tasks are those tasks, as the CLI states them.
 	Tasks []Task `json:"tasks,omitempty"`
+	// Ended are tasks that ran in the background and ended, kept for their
+	// output until a turn the agent was sent after they ended ends.
+	Ended []Task `json:"ended,omitempty"`
 	Error string `json:"error,omitempty"`
 	// Usage is the model and spending the CLI last stated.
 	Usage *Usage `json:"usage,omitempty"`
@@ -149,6 +152,16 @@ type Task struct {
 	Description string `json:"description,omitempty"`
 	// Subagent is an agent task's type, general-purpose say.
 	Subagent string `json:"subagent,omitempty"`
+	// ID is the CLI's id for the task.
+	ID string `json:"id,omitempty"`
+	// Output is the file in the agent's isolation the CLI writes the
+	// task's output to: a shell's stdout and stderr, a subagent's
+	// transcript. A glob where the CLI has not named it yet. Empty where
+	// unknown.
+	Output string `json:"output,omitempty"`
+	// Status is how an ended task ended, as the CLI says (completed,
+	// failed, killed), or "ended" where it did not say.
+	Status string `json:"status,omitempty"`
 }
 
 const (

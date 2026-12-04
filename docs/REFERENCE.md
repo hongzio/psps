@@ -131,7 +131,10 @@ the agent's settings behind `ctrl+o`. `ctrl+n` makes an agent (its first message
 manages isolations (environment, `s` to rename or resize one, upgrades, `v` to verify one, `l` its accounts
 (what Claude and Codex log in with), and with `p` the credential proxies each one serves), `ctrl+r` the
 proxies' environments (secrets and
-browser logins included), `ctrl+a` answers a pending approval, `f1` lists
+browser logins included), `ctrl+a` answers a pending approval, `ctrl+t`
+lists what the agent runs in the background and shows one's output (see
+[Tasks](#tasks); `↑`/`↓` pick one, `f` follows its end, `w` wraps, `o` goes
+through the files it writes to), `f1` lists
 every key. Rebind any of them:
 
 ```sh
@@ -189,9 +192,9 @@ on the Mac at once.
 
 #### Bookmarks
 
-The last button of the top bar (or `]`) opens a drawer on the right with four
-tabs, **Bookmarks**, **Files** (below), **Subagents** (`/btw`) and **Ask**
-(the asks the open agent left you, under [Ask](#ask)): a
+The last button of the top bar (or `]`) opens a drawer on the right with five
+tabs, **Bookmarks**, **Files** (below), **Subagents** (`/btw`), **Ask**
+(the asks the open agent left you, under [Ask](#ask)) and **Tasks** (below): a
 column beside the conversation on a wide screen (its edge drags to resize it),
 the whole screen on a phone. Any message can be kept: one you sent, a mail
 another agent sent, or an agent's reply. On a desktop its bookmark shows when
@@ -257,6 +260,38 @@ The list is `GET /v1/agents/ID/files?root=DIR[&dir=SUB]`: `{"root"` (DIR
 whole)`, "files", "ignored", "shallow"}`, `shallow` when DIR is out of a
 repository and `files` is what is in it, a folder ending in `/`; with `dir`,
 what is in the folder SUB of DIR.
+
+#### Tasks
+
+The drawer's **Tasks** tab lists what the open agent runs in the background,
+Claude's shells and subagents, its count the ones running; the status
+line's list of them opens it at one. A task that ended stays, with how
+(done, failed, stopped), until a turn you or its lead send after it ended
+ends; a turn Claude starts itself to hear of the end keeps it. Choose one to
+see its output under the list: a shell's stdout and stderr together, as the
+CLI keeps them in a file in the isolation, read again every second and a
+half and followed at its end until you scroll up (a button then counts the
+lines since and goes back down); a subagent's transcript as what it said
+and the tools it called. Colours and other terminal codes are taken out, and
+a line rewritten in place shows its last state. The last 2 MiB are kept;
+download has the whole file.
+
+A command that sends its output elsewhere (`npm run dev > /tmp/dev.log
+2>&1`) leaves the task's file empty. While it runs, psps looks where the
+stdout and stderr of the shell's processes point (in a Linux isolation): a
+file there is offered beside the task's own output, and shown in its place
+when that is empty, saying why; output thrown away to `/dev/null` is said to
+be, as there is nothing to show.
+
+The API is `GET /v1/agents/ID/tasks/TASK/output[?from=N][&file=P]`, TASK
+being the CLI's id for it (`id` in the agent's `state.tasks` and
+`state.ended`, beside `output`, its file, and for an ended one `status`):
+`{"task", "path", "size", "mtime", "from", "to", "text", "rendered",
+"running", "writes"}`, the end of the file, at most 1 MiB, or with `from`
+what was written from that offset on (`to` is where to go on from; a file
+cut shorter than `from` is read from its end again); `file` reads one of
+`writes`, or any file the agent could, in place of the task's own.
+`rendered` is a subagent's transcript made readable, its end each time.
 
 #### Autocompact
 

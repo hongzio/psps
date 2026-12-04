@@ -152,6 +152,7 @@ type claudeSnap struct {
 	Gen          int             `json:"gen,omitempty"`
 	PendingTurns int             `json:"pending_turns,omitempty"`
 	Tasks        []Task          `json:"tasks"`
+	TaskFiles    *clTaskSnap     `json:"task_files,omitempty"`
 	Queue        []string        `json:"queue"`
 	Pending      []clPendingSnap `json:"pending"`
 	Stop         bool            `json:"stop,omitempty"`
@@ -219,7 +220,7 @@ func (s *clRewindSnap) restore() *clRewind {
 
 func (c *claude) snap() *claudeSnap {
 	s := &claudeSnap{SessionID: c.sessionID, SessionUsed: c.sessionUsed, Gen: c.gen, PendingTurns: c.pendingTurns,
-		Tasks: c.tasks, Queue: c.queue, Stop: c.stop, Stopping: c.stopping, CtlSeq: c.ctlSeq, StreamMsg: c.streamMsg,
+		Tasks: c.tasks, TaskFiles: c.tk.snap(), Queue: c.queue, Stop: c.stop, Stopping: c.stopping, CtlSeq: c.ctlSeq, StreamMsg: c.streamMsg,
 		Prompts: snapPrompts(c.prompts), LastEntry: c.lastEntry, Compacted: c.compacted, Rewind: c.rewind.snap(), Going: c.going.snap(),
 		Forking: c.forking, Noted: c.noted, Asked: c.asked, Commands: c.commands, Models: c.models, Terminal: c.terminal,
 		Usage: snapUsage(c.usage), Running: c.running, Known: c.known, Refused: c.refused, SentMode: c.sentMode, Changed: c.changed}
@@ -236,6 +237,7 @@ func (c *claude) snap() *claudeSnap {
 func (c *claude) restore(s claudeSnap) {
 	c.sessionID, c.sessionUsed, c.gen, c.pendingTurns = s.SessionID, s.SessionUsed, s.Gen, s.PendingTurns
 	c.tasks, c.queue, c.stop, c.stopping, c.ctlSeq, c.streamMsg = s.Tasks, s.Queue, s.Stop, s.Stopping, s.CtlSeq, s.StreamMsg
+	c.tk = s.TaskFiles.restore()
 	c.prompts, c.lastEntry, c.compacted, c.rewind, c.going = restorePrompts(s.Prompts), s.LastEntry, s.Compacted, s.Rewind.restore(), s.Going.restore()
 	c.forking, c.noted, c.asked, c.commands, c.models, c.terminal = s.Forking, s.Noted, s.Asked, s.Commands, s.Models, s.Terminal
 	c.usage, c.running, c.known, c.refused, c.sentMode, c.changed = s.Usage.restore(), s.Running, s.Known, s.Refused, s.SentMode, s.Changed

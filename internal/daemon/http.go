@@ -325,6 +325,19 @@ func (m *Manager) Handler() http.Handler {
 		v, err := m.File(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"))
 		reply(w, v, err)
 	})
+	mux.HandleFunc("GET /v1/agents/{id}/tasks/{task}/output", func(w http.ResponseWriter, r *http.Request) {
+		from := int64(-1)
+		if f := r.URL.Query().Get("from"); f != "" {
+			n, err := strconv.ParseInt(f, 10, 64)
+			if err != nil {
+				reply(w, nil, badRequest(fmt.Errorf("from: %w", err)))
+				return
+			}
+			from = n
+		}
+		v, err := m.TaskOutput(r.Context(), r.PathValue("id"), r.PathValue("task"), r.URL.Query().Get("file"), from)
+		reply(w, v, err)
+	})
 	mux.HandleFunc("GET /v1/agents/{id}/page", m.servePage)
 	mux.HandleFunc("GET /v1/agents/{id}/download", m.serveDownload)
 	mux.HandleFunc("POST /v1/agents/{id}/stat", func(w http.ResponseWriter, r *http.Request) {

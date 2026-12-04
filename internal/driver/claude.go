@@ -50,6 +50,7 @@ type claude struct {
 	// subagent, a monitor): they go on after a turn ends, and die with the
 	// process. A subagent is among them while it runs, in the turn too.
 	tasks   []Task
+	tk      clTaskState
 	queue   []string
 	pending []*clPending
 	stop    bool
@@ -263,7 +264,7 @@ func (c *claude) Command() []string {
 
 func (c *claude) State() State {
 	return State{Status: c.status, Alive: c.alive, Busy: c.busy, SessionID: c.sessionID, Error: c.errText, Restart: c.restart, Stale: c.stale(), Queued: len(c.queue),
-		Background: len(c.tasks), Tasks: slices.Clone(c.tasks), Usage: c.usage.shown()}
+		Background: len(c.tasks), Tasks: c.withOutput(c.tasks), Ended: c.endedTasks(), Usage: c.usage.shown()}
 }
 
 func (c *claude) Send(text string) { c.queue = append(c.queue, text) }
@@ -574,7 +575,8 @@ func (c *claude) Observe(rec shimproto.Record) []event.Event {
 		case shimproto.SysStarted:
 			c.gen++
 			c.alive, c.restart, c.errText, c.asked = true, false, "", false
-			c.busy, c.blocked, c.pendingTurns, c.pending, c.stopping, c.tasks = false, false, 0, nil, false, nil
+			c.tasksLost(rec.Seq)
+			c.busy, c.blocked, c.pendingTurns, c.pending, c.stopping = false, false, 0, nil, false
 			evs = append(evs, c.text(rec, event.KindNotice, "", fmt.Sprintf("claude started (pid %d)", rec.Sys.PID)))
 			c.forking = slices.Contains(rec.Sys.Argv, "--fork-session")
 			c.running, c.known = clRunning(rec.Sys.Argv)
@@ -584,7 +586,8 @@ func (c *claude) Observe(rec shimproto.Record) []event.Event {
 				c.rewind, c.going, c.lastEntry = nil, rw, rw.at
 			}
 		case shimproto.SysExited, shimproto.SysLost:
-			c.pending, c.pendingTurns, c.tasks = nil, 0, nil
+			c.tasksLost(rec.Seq)
+			c.pending, c.pendingTurns = nil, 0
 			c.known, c.switching = false, nil
 			evs = c.processEnded(rec, "claude")
 			if c.forking {
@@ -641,6 +644,7 @@ func (c *claude) observeIn(rec shimproto.Record, m clMessage) []event.Event {
 		// One written while a turn runs joins claude's queue, and where it
 		// lands in the transcript is claude's to decide.
 		c.prompts = append(c.prompts, prompt{src: rec.Seq, at: c.lastEntry, ok: c.pendingTurns == 0})
+		c.taskSent(rec.Seq)
 		c.pendingTurns++
 		c.userTurn()
 		return []event.Event{c.text(rec, event.KindUser, "", blockText(msg.Content))}
@@ -719,7 +723,10 @@ func (c *claude) observeOut(rec shimproto.Record, m clMessage) []event.Event {
 			c.compacted = rec.Seq
 		}
 		if m.Subtype == "background_tasks_changed" {
-			c.tasks = clTasks(m.Tasks)
+			c.setTasks(clTasks(m.Tasks), rec.Seq)
+		}
+		if m.Subtype == "task_notification" {
+			c.taskNotified(json.RawMessage(rec.Line))
 		}
 		if m.Subtype == "task_notification" && m.ParentToolUseID == nil && !c.busy {
 			// A task ended while claude was idle: it starts a turn of its
@@ -783,6 +790,9 @@ func (c *claude) observeOut(rec shimproto.Record, m clMessage) []event.Event {
 			e := c.ev(rec, event.KindToolEnd)
 			e.Item = b.ToolUseID
 			e.Tool = &event.Tool{Output: blockText(b.Content), IsError: b.IsError}
+			if m.ParentToolUseID == nil {
+				c.noteTaskFiles(e.Tool.Output)
+			}
 			evs = append(evs, e)
 		}
 		return evs
@@ -825,6 +835,7 @@ func (c *claude) observeOut(rec shimproto.Record, m clMessage) []event.Event {
 		if c.pendingTurns == 0 {
 			c.busy = false
 		}
+		c.taskTurnEnded()
 		stopped := c.stopping && m.IsError && m.Subtype == "error_during_execution"
 		c.stopping = false
 		e := c.ev(rec, event.KindTurnEnd)
@@ -992,6 +1003,7 @@ func clTasks(raw []json.RawMessage) []Task {
 	var out []Task
 	for _, r := range raw {
 		var t struct {
+			ID          string `json:"task_id"`
 			Type        string `json:"task_type"`
 			Description string `json:"description"`
 			Subagent    string `json:"subagent_type"`
@@ -1004,7 +1016,7 @@ func clTasks(raw []json.RawMessage) []Task {
 		case "local_bash":
 			kind = TaskShell
 		}
-		out = append(out, Task{Kind: cmp.Or(kind, "task"), Description: t.Description, Subagent: t.Subagent})
+		out = append(out, Task{Kind: cmp.Or(kind, "task"), Description: t.Description, Subagent: t.Subagent, ID: t.ID})
 	}
 	return out
 }

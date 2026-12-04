@@ -113,7 +113,9 @@ const S = {
   // file being viewed ({ agent, path, file, mode, ... }), none for the
   // list; the list's search and chip and its folders open (agent:dir); and
   // the drawer widened for a file (this browser's).
-  dTab: (() => { try { const t = localStorage.getItem('psps.drawerTab'); return t === 'files' || t === 'subs' || t === 'asks' ? t : 'bm' } catch { return 'bm' } })(),
+  tk: null, // the task whose output the Tasks tab shows
+  tkWrap: (() => { try { return localStorage.getItem('psps.taskWrap') === '1' } catch { return false } })(),
+  dTab: (() => { try { const t = localStorage.getItem('psps.drawerTab'); return t === 'files' || t === 'subs' || t === 'asks' || t === 'tasks' ? t : 'bm' } catch { return 'bm' } })(),
   fv: null,
   fQuery: '',
   fChip: 'docs',
@@ -984,6 +986,7 @@ async function refreshAgents() {
   renderSidebar()
   renderSubs()
   renderAsks()
+  renderTk()
   noteAsks()
   if (S.view === 'agent') { renderTopbar(); renderStatusLine() }
   // Its turn started or ended between two events of its stream: the dots under its last word follow.
@@ -4109,7 +4112,10 @@ function renderTasks() {
   if (S.tasksOpen !== S.sel || !tasks.length) { S.tasksOpen = null; slot.replaceChildren(); return }
   slot.replaceChildren(h('div', { class: 'popover tasks-pop', role: 'dialog', 'aria-label': 'Running in the background' },
     h('h3', null, 'Running in the background'),
-    h('div', { class: 'tasks' }, tasks.map((t) => h('div', { class: 'task' }, icon(taskIcon(t)),
+    h('div', { class: 'tasks' }, tasks.map((t) => h('button', {
+      type: 'button', class: 'task', title: t.id ? 'Show its output' : null, disabled: !t.id,
+      onclick: (e) => { e.stopPropagation(); closeTasks(); openTask(a.id, t.id) },
+    }, icon(taskIcon(t)),
       h('span', { class: 'task-what' }, t.description || '(no description)'),
       h('span', { class: 'task-kind' }, taskKindName(t)))))))
 }
@@ -4121,6 +4127,264 @@ function closeTasks() {
   renderStatusLine()
   return true
 }
+
+// ---- Tasks: what an agent's background tasks print
+//
+// The drawer's Tasks tab lists what the open agent runs in the background,
+// and what ended since a turn it was sent, and shows one's output: a
+// shell's as it prints it, followed while it runs, a subagent's
+// transcript as what it said and did. A shell that sends its output to a
+// file shows that file; one that throws it away says so.
+
+const tkMax = 2 << 20 // the most of an output kept on the page
+const tkEvery = 1500 // how often one open is read again, in ms
+
+// tkList is the open agent's tasks: those running, then those ended.
+function tkList(a) {
+  if (!a || a.archived_at) return []
+  return [...(a.state?.tasks || []).filter((t) => t.id), ...(a.state?.ended || []).filter((t) => t.id)]
+}
+
+function tkStatus(t) {
+  if (!t.status) return { text: 'running', cls: 'run' }
+  if (t.status === 'completed') return { text: 'done', cls: 'done' }
+  if (t.status === 'failed') return { text: 'failed', cls: 'fail' }
+  if (t.status === 'killed' || t.status === 'stopped') return { text: 'stopped', cls: 'done' }
+  return { text: t.status, cls: 'done' }
+}
+
+function tkPane() {
+  const pre = h('pre', { class: 'tk-text' })
+  const body = h('div', { class: 'tk-body', tabindex: '0', 'aria-label': 'Task output' }, pre,
+    h('div', { class: 'tk-empty', hidden: true }))
+  body.addEventListener('scroll', () => {
+    const k = S.tk
+    if (!k || k.scrolling) return
+    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 8
+    if (atEnd !== k.follow) {
+      k.follow = atEnd
+      if (atEnd) k.newLines = 0
+      renderTkLog()
+    }
+  }, { passive: true })
+  const btn = (cls, ic, label, onclick) => h('button', { type: 'button', class: 'bm-x ' + cls, title: label, 'aria-label': label, onclick }, icon(ic))
+  return h('div', { class: 'dr-pane', 'data-pane': 'tasks', hidden: true },
+    h('div', { class: 'tk-list', role: 'listbox', 'aria-label': 'Tasks' }),
+    h('div', { class: 'tk-log' },
+      h('div', { class: 'tk-head' },
+        h('span', { class: 'tk-what' }),
+        btn('tk-follow', 'arrow-down-to-line', 'Follow its output', () => tkFollow(!S.tk?.follow)),
+        btn('tk-wrap', 'wrap-text', 'Wrap long lines', () => { S.tkWrap = !S.tkWrap; try { localStorage.setItem('psps.taskWrap', S.tkWrap ? '1' : '0') } catch {} renderTkLog() }),
+        btn('tk-copy', 'copy', 'Copy the output', () => tkCopy()),
+        h('a', { class: 'bm-x tk-dl', title: 'Download the whole file', 'aria-label': 'Download the whole file' }, icon('download'))),
+      h('div', { class: 'tk-files', role: 'tablist', 'aria-label': 'Where it writes', hidden: true }),
+      h('div', { class: 'tk-note', hidden: true }),
+      h('div', { class: 'tk-cut', hidden: true }),
+      body,
+      h('button', { type: 'button', class: 'tk-new', hidden: true, onclick: () => tkFollow(true) }),
+      h('div', { class: 'tk-foot' })))
+}
+
+// openTask shows task id of agent in the drawer.
+function openTask(agent, id) {
+  if (S.sel !== agent) return
+  tkPick(agent, id)
+  S.dTab = 'tasks'
+  try { localStorage.setItem('psps.drawerTab', 'tasks') } catch {}
+  if (!S.bmOpen) setBmOpen(true)
+  else renderDrawer()
+}
+
+// tkPick opens a task's output, read afresh.
+function tkPick(agent, id, file = '') {
+  S.tk = { agent, id, file, auto: false, text: '', to: -1, out: null, err: '', follow: true, newLines: 0, seq: (S.tk?.seq || 0) + 1 }
+  const pre = S.bmEl?.querySelector('.tk-text')
+  if (pre) pre.textContent = ''
+  tkRead()
+}
+
+// renderTk draws the tab: its count, the list, and the one open.
+function renderTk() {
+  const el = S.bmEl
+  if (!el) return
+  const a = agentById(S.sel)
+  const list = tkList(a)
+  const running = list.filter((t) => !t.status).length
+  el.querySelector('.tk-count').textContent = running ? String(running) : ''
+  // Another agent's, or one gone from its list, closes; the tab opens the first.
+  if (S.tk && (S.tk.agent !== S.sel || !list.some((t) => t.id === S.tk.id))) S.tk = null
+  if (!S.bmOpen || S.dTab !== 'tasks') return
+  if (!S.tk && list.length) tkPick(a.id, list[0].id)
+  const rows = list.map((t) => {
+    const st = tkStatus(t)
+    const on = S.tk?.id === t.id
+    return h('button', {
+      type: 'button', class: 'tk-row' + (on ? ' on' : '') + (t.status ? ' ended' : ''), role: 'option', 'aria-selected': String(on),
+      onclick: () => { if (S.tk?.id !== t.id) { tkPick(a.id, t.id); renderTk() } },
+    }, icon(taskIcon(t)),
+      h('span', { class: 'tk-desc' }, h('span', { class: 'tk-d' }, t.description || '(no description)'), h('span', { class: 'tk-k' }, taskKindName(t))),
+      h('span', { class: 'tk-st ' + st.cls }, st.text))
+  })
+  if (!rows.length) rows.push(h('div', { class: 'bm-empty' }, a ? 'Nothing runs in the background. Shells and subagents the agent starts there show here, with their output.' : 'Open an agent to see its tasks.'))
+  el.querySelector('.tk-list').replaceChildren(...rows)
+  el.querySelector('.tk-log').hidden = !S.tk
+  renderTkLog()
+}
+
+// tkRead reads the open task's output: what was added since, or afresh.
+async function tkRead() {
+  const k = S.tk
+  if (!k || k.reading) return
+  k.reading = true
+  const seq = k.seq
+  const q = new URLSearchParams()
+  if (k.to >= 0 && !k.out?.rendered) q.set('from', String(k.to))
+  if (k.file) q.set('file', k.file)
+  try {
+    const r = await api('GET', `/v1/agents/${encodeURIComponent(k.agent)}/tasks/${encodeURIComponent(k.id)}/output?${q}`)
+    if (S.tk !== k || k.seq !== seq) return
+    k.err = ''
+    tkTake(k, r)
+  } catch (e) {
+    if (e instanceof Unauthorized) throw e
+    if (S.tk !== k || k.seq !== seq) return
+    k.err = e.message
+    renderTkLog()
+  } finally {
+    k.reading = false
+  }
+}
+
+// tkTake folds a read into what is shown: added to it where it goes on
+// from where the last ended, else in its place.
+function tkTake(k, r) {
+  const text = tkClean(r.text || '')
+  const pre = S.bmEl?.querySelector('.tk-text')
+  const on = !r.rendered && k.to >= 0 && r.from === k.to && k.out && !k.out.rendered
+  if (on) {
+    if (text) {
+      k.text += text
+      if (!k.follow) k.newLines += (text.match(/\n/g) || []).length
+      if (k.text.length > tkMax) { k.text = k.text.slice(k.text.length - tkMax); k.trimmed = true; if (pre) pre.textContent = k.text } else if (pre) pre.append(text)
+    }
+  } else {
+    k.text = text
+    k.trimmed = false
+    k.cut = r.from > 0 && !r.rendered
+    if (pre) pre.textContent = text
+  }
+  k.to = r.rendered ? -1 : r.to
+  k.out = r
+  // A shell that prints nothing where its CLI keeps it, its output going
+  // to a file instead: that file.
+  if (!k.file && !k.noAuto && r.running && !r.size) {
+    const files = (r.writes || []).filter((w) => w !== '/dev/null')
+    if (files.length) { k.auto = true; k.file = files[0]; k.to = -1; k.seq++; k.out = { ...r, path: '' }; k.ownWrites = r.writes; setTimeout(tkRead); return }
+  }
+  if (!k.file) k.ownWrites = r.writes || []
+  renderTkLog()
+}
+
+// tkClean is printed text as it reads: colours and other terminal codes
+// out, and of a line rewritten in place (a progress bar), its last state.
+function tkClean(s) {
+  s = s.replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\r\n/g, '\n')
+  return s.includes('\r') ? s.split('\n').map((l) => l.slice(l.lastIndexOf('\r') + 1)).join('\n') : s
+}
+
+function renderTkLog() {
+  const el = S.bmEl
+  const k = S.tk
+  if (!el || !k) return
+  const a = agentById(k.agent)
+  const t = tkList(a).find((x) => x.id === k.id)
+  if (!t) return
+  const r = k.out
+  el.querySelector('.tk-what').textContent = t.description || taskKindName(t)
+  el.querySelector('.tk-what').title = t.description || ''
+  const follow = el.querySelector('.tk-follow')
+  follow.setAttribute('aria-pressed', String(k.follow))
+  follow.hidden = !!t.status
+  el.querySelector('.tk-wrap').setAttribute('aria-pressed', String(!!S.tkWrap))
+  const dl = el.querySelector('.tk-dl')
+  dl.hidden = !r?.path || r.rendered
+  if (r?.path) dl.href = `/v1/agents/${encodeURIComponent(k.agent)}/download?path=${encodeURIComponent(r.path)}`
+  el.querySelector('.tk-copy').hidden = !k.text
+  // Where it writes: its own output and the files its commands send theirs to.
+  const writes = (k.ownWrites || []).filter((w) => w !== '/dev/null')
+  const files = el.querySelector('.tk-files')
+  files.hidden = !writes.length
+  const chip = (file, label) => h('button', {
+    type: 'button', role: 'tab', class: 'tk-file', 'aria-selected': String(k.file === file), title: file || t.output,
+    onclick: () => { if (k.file !== file) { const own = k.ownWrites; tkPick(k.agent, k.id, file); S.tk.ownWrites = own; S.tk.noAuto = true; renderTkLog() } },
+  }, label)
+  files.replaceChildren(chip('', t.kind === 'agent' ? 'Transcript' : 'Task output'), ...writes.map((w) => chip(w, w)))
+  // Why it shows what it shows.
+  const note = el.querySelector('.tk-note')
+  let why = ''
+  if (k.auto && k.file) why = `This shell sends its output to ${k.file}, so its task output is empty. Showing ${k.file}.`
+  else if (k.file) why = `Showing ${k.file}, which a command of this shell writes to.`
+  note.textContent = why
+  note.hidden = !why
+  const cut = el.querySelector('.tk-cut')
+  cut.hidden = !(k.cut || k.trimmed) || !r
+  if (!cut.hidden) cut.replaceChildren(`The first ${fmtSize(k.cut ? r.from : Math.max(0, r.size - tkMax))} are not shown. `,
+    h('a', { href: dl.href }, `Download all (${fmtSize(r.size)})`))
+  const body = el.querySelector('.tk-body')
+  // A transcript is prose: wrapped always.
+  body.classList.toggle('wrap', !!S.tkWrap || !!r?.rendered)
+  el.querySelector('.tk-wrap').hidden = !!r?.rendered
+  const empty = el.querySelector('.tk-empty')
+  let says = ''
+  if (k.err) says = k.err
+  else if (!r) says = 'Reading…'
+  else if (!k.text) {
+    if (!k.file && (k.ownWrites || []).includes('/dev/null') && !writes.length) says = 'This shell sends its output to /dev/null, so there is nothing to show. Run it again without the redirect, or to a file, to see it here.'
+    else says = t.status ? 'It printed nothing.' : 'Nothing printed yet.'
+  }
+  empty.textContent = says
+  empty.hidden = !says
+  el.querySelector('.tk-text').hidden = !!says && !k.text
+  const nb = el.querySelector('.tk-new')
+  nb.hidden = k.follow || !k.newLines
+  nb.textContent = `↓ ${plural(k.newLines, 'new line')}`
+  const foot = []
+  if (r) {
+    foot.push(r.rendered ? 'transcript' : k.file ? k.file : 'stdout + stderr')
+    if (r.size != null) foot.push(fmtSize(r.size))
+    if (r.mtime) foot.push('updated ' + ago(r.mtime))
+  }
+  const ft = el.querySelector('.tk-foot')
+  ft.textContent = foot.filter(Boolean).join(' · ')
+  ft.title = r?.path || t.output || ''
+  if (k.follow) { k.scrolling = true; body.scrollTop = body.scrollHeight; requestAnimationFrame(() => { k.scrolling = false }) }
+}
+
+function tkFollow(on) {
+  const k = S.tk
+  if (!k) return
+  k.follow = on
+  if (on) k.newLines = 0
+  renderTkLog()
+}
+
+async function tkCopy() {
+  const k = S.tk
+  if (!k?.text) return
+  try { await navigator.clipboard.writeText(k.text); toast('Copied the output') } catch { toast('Could not copy') }
+}
+
+// The open task is read again while the tab shows it: a running one's
+// output grows, and an ended one's may have just been written whole.
+setInterval(() => {
+  const k = S.tk
+  if (!k || !S.bmOpen || S.dTab !== 'tasks' || document.hidden || S.view !== 'agent') return
+  const t = tkList(agentById(k.agent)).find((x) => x.id === k.id)
+  if (!t) return
+  if (t.status && k.out && k.endedRead) return
+  if (t.status && k.out) k.endedRead = true
+  tkRead()
+}, tkEvery)
 
 function renderStatusLine() {
   const slot = document.getElementById('status-slot')
@@ -6369,7 +6633,7 @@ function setBmOpen(open) {
 
 function bmButton() {
   return h('button', {
-    type: 'button', class: 'btn ghost bm-btn' + (S.bmOpen ? ' on' : ''), title: 'Bookmarks, files, subagents and asks (])', 'aria-label': 'Bookmarks, files, subagents and asks',
+    type: 'button', class: 'btn ghost bm-btn' + (S.bmOpen ? ' on' : ''), title: 'Bookmarks, files, subagents, asks and tasks (])', 'aria-label': 'Bookmarks, files, subagents, asks and tasks',
     'aria-pressed': String(S.bmOpen), 'aria-controls': 'bookmarks', onclick: () => setBmOpen(!S.bmOpen),
   }, icon('panel-right'), (S.bmPip || agentById(S.sel)?.asks) && !S.bmOpen ? h('span', { class: 'bm-pip' }) : null)
 }
@@ -6397,11 +6661,12 @@ function bookmarksDrawer() {
     h('div', { class: 'bm-head' },
       h('div', { class: 'dr-tabs', role: 'tablist' }, tab('bm', 'bookmark', 'Bookmarks', h('span', { class: 'bm-count' })), tab('files', 'file-text', 'Files'),
         tab('subs', 'bot', 'Subagents', h('span', { class: 'bm-count sub-count' })),
-        tab('asks', 'message-circle-question', 'Ask', h('span', { class: 'bm-count ask-count' }))),
+        tab('asks', 'message-circle-question', 'Ask', h('span', { class: 'bm-count ask-count' })),
+        tab('tasks', 'terminal', 'Tasks', h('span', { class: 'bm-count tk-count' }))),
       h('button', { type: 'button', class: 'bm-x dr-wide', onclick: () => setDrawerWide(!S.dWide) }),
       h('button', { type: 'button', class: 'bm-x', title: 'Close (])', 'aria-label': 'Close the drawer', onclick: () => setBmOpen(false) }, icon('x'))),
     h('div', { class: 'dr-pane', 'data-pane': 'bm' }, tools, list),
-    filesPane(), viewerPane(), subsPane(), subPane(), asksPane())
+    filesPane(), viewerPane(), subsPane(), subPane(), asksPane(), tkPane())
   list.addEventListener('scroll', () => tools.classList.toggle('scrolled', list.scrollTop > 0), { passive: true })
   // Esc in a file, or a subagent's conversation, goes back to the list,
   // not on to the page.
@@ -6840,6 +7105,7 @@ function renderDrawer() {
   el.querySelector('[data-pane="subs"]').hidden = S.dTab !== 'subs' || !!S.sub
   el.querySelector('[data-pane="sub"]').hidden = S.dTab !== 'subs' || !S.sub
   el.querySelector('[data-pane="asks"]').hidden = S.dTab !== 'asks'
+  el.querySelector('[data-pane="tasks"]').hidden = S.dTab !== 'tasks'
   const wide = el.querySelector('.dr-wide')
   wide.hidden = S.dTab !== 'files' || !S.fv || narrow.matches
   wide.replaceChildren(icon(S.dWide ? 'minimize-2' : 'maximize-2'))
@@ -6848,6 +7114,7 @@ function renderDrawer() {
   if (S.dTab === 'files') { if (S.fv) renderViewer(true); else renderFiles() }
   renderSubs()
   renderAsks()
+  renderTk()
 }
 
 function filesPane() {

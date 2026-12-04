@@ -225,6 +225,21 @@ func (c *Client) Files(ctx context.Context, id string) (api.Files, error) {
 	return v, c.do(ctx, "GET", "/v1/agents/"+url.PathEscape(id)+"/files", nil, &v)
 }
 
+// TaskOutput reads what one of the agent's background tasks wrote: its
+// own output, or file, one its commands write to; from the offset from on,
+// or its end where from is negative.
+func (c *Client) TaskOutput(ctx context.Context, id, task, file string, from int64) (api.TaskOutput, error) {
+	q := url.Values{}
+	if from >= 0 {
+		q.Set("from", strconv.FormatInt(from, 10))
+	}
+	if file != "" {
+		q.Set("file", file)
+	}
+	var v api.TaskOutput
+	return v, c.do(ctx, "GET", "/v1/agents/"+url.PathEscape(id)+"/tasks/"+url.PathEscape(task)+"/output?"+q.Encode(), nil, &v)
+}
+
 // Models are the models kind's CLI said it runs in an isolation.
 func (c *Client) Models(ctx context.Context, iso string, kind driver.Kind) (api.Models, error) {
 	var v api.Models
