@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/event"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
 )
@@ -91,6 +92,8 @@ func (c *convo) apply(e event.Event) {
 		en := &entry{kind: eUser, text: e.Text}
 		if l, ok := mailproxy.ReadLetter(e.Text); ok {
 			en.from, en.text = fmt.Sprintf("✉ Mail #%d from %s · %s", l.ID, l.From, l.Isolation), l.Body
+		} else if l, ok := driver.ReadPeerLetter(e.Text); ok {
+			en.from, en.text = "✉ Message from "+l.From, l.Body
 		}
 		add(en)
 	case event.KindDelta:

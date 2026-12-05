@@ -561,7 +561,11 @@ func (p *printer) print(e event.Event) {
 	}
 	switch e.Kind {
 	case event.KindUser:
-		p.line("you", e.Text)
+		if l, ok := driver.ReadPeerLetter(e.Text); ok {
+			p.line("peer", "✉ from "+l.From+"\n"+l.Body)
+		} else {
+			p.line("you", e.Text)
+		}
 	case event.KindAssistant:
 		p.line("agent", e.Text)
 	case event.KindReasoning:

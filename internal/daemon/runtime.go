@@ -252,7 +252,8 @@ func (r *runtime) session() error {
 	r.setProblem(nil)
 
 	for rec := range att.Records {
-		r.observe(rec, att.LastSeq)
+		item, peer := r.peerMessage(rec)
+		r.observe(rec, att.LastSeq, item, peer)
 	}
 
 	r.mu.Lock()
@@ -265,7 +266,9 @@ func (r *runtime) session() error {
 	return errors.New("shim connection closed")
 }
 
-func (r *runtime) observe(rec shimproto.Record, liveAfter int64) {
+// observe folds rec in. peer, where set, is the message another session
+// sent that rec starts a turn on (peerMessage), item its entry.
+func (r *runtime) observe(rec shimproto.Record, liveAfter int64, item, peer string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if rec.Seq <= r.lastSeen {
@@ -276,6 +279,9 @@ func (r *runtime) observe(rec shimproto.Record, liveAfter int64) {
 	prev := r.drv.State()
 	was := prev.Status
 	evs := r.drv.Observe(rec)
+	if peer != "" {
+		evs = append([]event.Event{{Agent: r.agent.ID, Src: rec.Seq, Time: rec.Time, Kind: event.KindUser, Item: item, Text: peer}}, evs...)
+	}
 	r.fold.Observe(rec)
 	r.keepModelsLocked(rec.Time)
 	// Not on a replay: what happened then was told then.

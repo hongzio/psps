@@ -384,6 +384,10 @@ what is typed there works the same.
   (`POST /v1/agents/{id}/detach`): it becomes an agent of its own, in the
   list right under the one it was of and in its team, as a fork is, archived
   rather than deleted from then on, and no longer going with that one.
+- A message another Claude session sends a Claude agent (its SendMessage
+  tool, as a `/btw` subagent's to its agent) starts a turn of its own; the
+  agent's conversation shows it as it shows mail, "Message from
+  <session>", read from that agent's session transcript in its isolation.
 - Claude's: its slash commands and skills, as the running `claude` lists
   them (asked once a process, which costs no turn). Its `/model` and
   `/effort` are left out for psps's, which last beyond the process, and

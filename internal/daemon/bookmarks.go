@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/event"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
 	"github.com/hongzio/psps/internal/store"
@@ -38,6 +39,8 @@ func (m *Manager) AddBookmark(agent string, eventID int64, note string, created 
 	case event.KindUser:
 		b.Kind = store.BookmarkUser
 		if l, ok := mailproxy.ReadLetter(e.Text); ok {
+			b.Kind, b.From, b.Text = store.BookmarkMail, l.From, l.Body
+		} else if l, ok := driver.ReadPeerLetter(e.Text); ok {
 			b.Kind, b.From, b.Text = store.BookmarkMail, l.From, l.Body
 		}
 	case event.KindAssistant:

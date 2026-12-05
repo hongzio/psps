@@ -204,6 +204,13 @@ function letter(text) {
   const m = LETTER.exec(text)
   return m && { id: m[1], from: m[2], iso: m[3], body: text.slice(m[0].length) }
 }
+// peerMsg reads a message another session of the agent's CLI sent it (a
+// /btw side agent's, say), as the daemon keeps it (driver.PeerLetter).
+const PEER = /^\[message from session ([^\n\]]+), another agent's, not your operator's\]\n\n/
+function peerMsg(text) {
+  const m = PEER.exec(text)
+  return m && { from: m[1], body: text.slice(m[0].length) }
+}
 // A cron's message as its agent got it (internal/daemon/crons.go).
 const CRON = /^\[psps cron #(\d+), on schedule "([^"\n]*)"\. [^\n]*\]\n\n/
 function cronMsg(text) {
@@ -3170,7 +3177,7 @@ let lastSentQueued = false
 const drawn = new WeakMap()
 // sentBy is the message a node shows, for those the person sent.
 const sentBy = new WeakMap()
-const isSent = (en) => en.kind === 'user' && !letter(en.text) && !cronMsg(en.text)
+const isSent = (en) => en.kind === 'user' && !letter(en.text) && !peerMsg(en.text) && !cronMsg(en.text)
 
 // drawnSig is what an entry's view is drawn from, the agent's part included.
 function drawnSig(en, a) {
@@ -3470,6 +3477,8 @@ function entryView(en, a, frozen) {
     case 'user': {
       const l = letter(en.text)
       if (l) return h('div', { class: 'msg-mail', 'data-ev': en.id }, h('div', { class: 'who' }, icon('mail'), ` Mail #${l.id} from ${l.from} · ${l.iso}`, !frozen && en.id ? bmMark(a, en.id) : null), h('div', { class: 'text' }, markdown(l.body)))
+      const pm = peerMsg(en.text)
+      if (pm) return h('div', { class: 'msg-mail', 'data-ev': en.id }, h('div', { class: 'who' }, icon('mail'), ` Message from ${pm.from}`, stamp(en.time), !frozen && en.id ? bmMark(a, en.id) : null), h('div', { class: 'text' }, markdown(pm.body)))
       const rc = receiptsMsg(en.text)
       if (rc) return h('div', { class: 'msg-cron msg-receipt', 'data-fold': `${a.id}:${en.id || en.time}` }, h('div', { class: 'who' }, icon('target'), ' From psps: what came of what it sent'), h('div', { class: 'text msg-body' }, richText(rc.body)))
       const am = asksMsg(en.text)
@@ -3570,7 +3579,7 @@ function editView(en, a) {
   queueMicrotask(grow)
   const c = convo(a.id)
   const later = c.entries.slice(c.entries.indexOf(en) + 1).filter((x) => x.kind === 'user')
-  const mails = later.filter((x) => letter(x.text)).length
+  const mails = later.filter((x) => letter(x.text) || peerMsg(x.text)).length
   const crons = later.filter((x) => cronMsg(x.text)).length
   const plural = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`
   const gone = [mails && plural(mails, 'mail'), crons && plural(crons, 'cron message')].filter(Boolean).join(' and ')
@@ -6572,7 +6581,7 @@ const entryEvent = (en) => en.kind === 'user' ? en.id : en.kind === 'assistant' 
 
 // entryText is what a message says as shown: a mail's body, not its envelope.
 function entryText(en) {
-  if (en.kind === 'user') return letter(en.text)?.body ?? en.text
+  if (en.kind === 'user') return letter(en.text)?.body ?? peerMsg(en.text)?.body ?? en.text
   return en.text
 }
 
