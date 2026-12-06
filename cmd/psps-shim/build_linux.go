@@ -110,8 +110,10 @@ func vmBuild(args []string) error {
 	}
 	unmountAll(mounted)
 	os.RemoveAll("/tmp")
-	os.Mkdir("/tmp", 0o1777)
-	os.Chmod("/tmp", 0o1777)
+	// Sticky as /tmp is everywhere: Go takes os.ModeSticky, not 0o1000,
+	// and without it Claude opens no socket for other sessions to message.
+	os.Mkdir("/tmp", os.ModeSticky|0o777)
+	os.Chmod("/tmp", os.ModeSticky|0o777)
 
 	// Back out to the VM's own root, which has the device, to write the
 	// image with the mke2fs the image now has.
