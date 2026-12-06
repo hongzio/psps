@@ -49,6 +49,16 @@ function icon(name) {
 
 class Unauthorized extends Error {}
 
+// signedOut is true when the server says this browser's session has ended.
+// Anything else (the daemon away, the network down) is no answer: false.
+async function signedOut() {
+  try {
+    return (await fetch('/v1/session', { credentials: 'same-origin' })).status === 401
+  } catch {
+    return false
+  }
+}
+
 async function api(method, path, body) {
   const res = await fetch(path, {
     method,
@@ -1085,10 +1095,14 @@ function startPolling() {
     es = new EventSource('/v1/changes')
     for (const [name, fn] of Object.entries(on)) es.addEventListener(name, fn)
     // EventSource reconnects by itself unless the answer was not a stream
-    // (signed out, the daemon restarting): then try again in a while.
-    es.onerror = () => {
+    // (signed out, the daemon restarting): then try again in a while. It
+    // never says which, and the lists are read only on its hello, so a
+    // session that had ended left the page empty, with no way to sign in:
+    // ask, and show the sign-in page if that was it.
+    es.onerror = async () => {
       if (es.readyState !== EventSource.CLOSED) return
       es = null
+      if (await signedOut()) { S.authed = false; render() }
       retry = setTimeout(open, 2000)
     }
   }

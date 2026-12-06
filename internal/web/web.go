@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,11 +28,11 @@ var static embed.FS
 const (
 	// SessionCookie begins the name of every daemon's session cookie, which
 	// holds its web token. A browser keeps cookies by host, not port, so
-	// each daemon names its own for the port it listens on (CookieName):
-	// under one name, two daemons on one Mac would sign each other's
-	// browser out. A browser sends them all to every port of the host, so a
-	// forwarded port's HTTP proxy keeps every name that begins so from the
-	// isolation, other daemons' too.
+	// each daemon names its own for the port the browser reaches it on
+	// (CookieName): under one name, two daemons on one Mac would sign each
+	// other's browser out. A browser sends them all to every port of the
+	// host, so a forwarded port's HTTP proxy keeps every name that begins so
+	// from the isolation, other daemons' too.
 	SessionCookie = "psps_session"
 	// csrfHeader must accompany every request that changes something. A
 	// cross-site page cannot set a custom header without a CORS preflight,
@@ -50,8 +51,9 @@ type Server struct {
 	// Hosts are extra Host header names to accept besides loopback names and
 	// *.ts.net (what `tailscale serve` forwards).
 	Hosts []string
-	// Cookie is the session cookie's name: CookieName of the port the
-	// server listens on. Empty means SessionCookie.
+	// Cookie is the session cookie's name when the request's Host has no
+	// port (tailscale serve's HTTPS): CookieName of the port the server
+	// listens on. Empty means SessionCookie.
 	Cookie string
 
 	mu      sync.Mutex
@@ -81,10 +83,20 @@ func RotateToken(path string) (string, error) {
 	return tok, os.Rename(tmp, path)
 }
 
-// CookieName is the session cookie of the daemon that listens on port.
+// CookieName is the session cookie of the daemon a browser reaches on port.
 func CookieName(port int) string { return fmt.Sprintf("%s_%d", SessionCookie, port) }
 
-func (s *Server) cookieName() string {
+// cookieName is r's session cookie, named for the port in its Host: the one
+// the browser used, which a forward makes another than the one the server
+// listens on. Named for the listening port, a daemon on this Mac's 4376 and
+// another machine's, forwarded to 127.0.0.1:14376, shared one name in the
+// browser and each signed the other out at its every request.
+func (s *Server) cookieName(r *http.Request) string {
+	if _, p, err := net.SplitHostPort(r.Host); err == nil {
+		if port, err := strconv.Atoi(p); err == nil && port > 0 && port < 1<<16 {
+			return CookieName(port)
+		}
+	}
 	if s.Cookie != "" {
 		return s.Cookie
 	}
@@ -122,6 +134,9 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.Handle("GET /assets/", fonts(files))
 	mux.HandleFunc("GET /login", s.login)
+	// A page asks whether it is still signed in when its change stream ends:
+	// an EventSource never says it was refused.
+	mux.Handle("GET /v1/session", s.requireAuth(http.HandlerFunc(signedIn)))
 	mux.HandleFunc("POST /v1/session", s.session)
 	mux.HandleFunc("DELETE /v1/session", s.logout)
 	mux.Handle("/v1/", s.requireAuth(s.API))
@@ -179,7 +194,7 @@ func (s *Server) authorized(r *http.Request) (ok, bearer bool) {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return s.valid(strings.TrimPrefix(h, "Bearer ")), true
 	}
-	c, err := r.Cookie(s.cookieName())
+	c, err := r.Cookie(s.cookieName(r))
 	return err == nil && s.valid(c.Value), false
 }
 
@@ -205,7 +220,7 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: s.cookieName(), Value: value, Path: "/", MaxAge: maxAge,
+		Name: s.cookieName(r), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
 	})
@@ -241,6 +256,11 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, r, s.currentToken(), sessionAge)
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(`{"ok":true}`))
+}
+
+func signedIn(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"ok":true}`))
 }

@@ -88,41 +88,89 @@ func TestLoginLinkSetsAStrictCookie(t *testing.T) {
 }
 
 // A browser keeps cookies by host, not port: two daemons on one Mac, each
-// with a token of its own, must not sign each other's browser out.
+// with a token of its own, must not sign each other's browser out. Nor must
+// two that both listen on 4376, one on this Mac and one on another, reached
+// here through a forward (127.0.0.1:14376): the port the browser used names
+// the cookie, not the one listened on.
 func TestTwoDaemonsShareABrowser(t *testing.T) {
-	jar, _ := cookiejar.New(nil)
-	browser := &http.Client{Jar: jar}
-	start := func() (string, string) {
-		s, tok := newServer(t)
-		srv := httptest.NewUnstartedServer(s.Handler())
-		s.Cookie = CookieName(srv.Listener.Addr().(*net.TCPAddr).Port)
-		srv.Start()
-		t.Cleanup(srv.Close)
-		return srv.URL, tok
-	}
-	a, aTok := start()
-	b, bTok := start()
-	for _, d := range [][2]string{{a, aTok}, {b, bTok}} {
-		resp, err := browser.Get(d[0] + "/login?token=" + d[1])
-		if err != nil {
-			t.Fatal(err)
+	for _, forwarded := range []bool{false, true} {
+		jar, _ := cookiejar.New(nil)
+		browser := &http.Client{Jar: jar}
+		start := func() (string, string) {
+			s, tok := newServer(t) // listening on 4376, as far as it knows
+			srv := httptest.NewUnstartedServer(s.Handler())
+			if !forwarded {
+				s.Cookie = CookieName(srv.Listener.Addr().(*net.TCPAddr).Port)
+			}
+			srv.Start()
+			t.Cleanup(srv.Close)
+			return srv.URL, tok
 		}
-		resp.Body.Close()
-	}
-	for _, u := range []string{a, b} {
-		resp, err := browser.Get(u + "/v1/agents")
-		if err != nil {
-			t.Fatal(err)
+		a, aTok := start()
+		b, bTok := start()
+		for _, d := range [][2]string{{a, aTok}, {b, bTok}} {
+			resp, err := browser.Get(d[0] + "/login?token=" + d[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
 		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("%s signed out: %d", u, resp.StatusCode)
+		// Twice: a request starts its session's 30 days again, which must
+		// not overwrite the other daemon's either.
+		for range 2 {
+			for _, u := range []string{a, b} {
+				resp, err := browser.Get(u + "/v1/agents")
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Errorf("forwarded=%v: %s signed out: %d", forwarded, u, resp.StatusCode)
+				}
+			}
 		}
 	}
 	// The cookie of before the name had a port is not read.
 	s, tok := newServer(t)
 	if w := do(s.Handler(), "GET", "/v1/agents", func(r *http.Request) { r.AddCookie(&http.Cookie{Name: SessionCookie, Value: tok}) }); w.Code != http.StatusUnauthorized {
 		t.Fatalf("the unported cookie: %d", w.Code)
+	}
+}
+
+// Without a port in Host (tailscale serve's HTTPS on 443) the cookie is
+// the one named for the listening port, so such a session outlives the
+// naming by Host.
+func TestAHostWithoutAPortUsesTheListeningPortsCookie(t *testing.T) {
+	s, tok := newServer(t)
+	h := s.Handler()
+	onTailnet := func(r *http.Request) { r.Host = "mini.example.ts.net" }
+	w := do(h, "GET", "/login?token="+tok, onTailnet)
+	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != "psps_session_4376" {
+		t.Fatalf("login set %+v", c)
+	}
+	if w := do(h, "GET", "/v1/agents", func(r *http.Request) {
+		onTailnet(r)
+		r.AddCookie(&http.Cookie{Name: "psps_session_4376", Value: tok})
+	}); w.Body.String() != "api GET" {
+		t.Fatalf("cookie GET: %d", w.Code)
+	}
+}
+
+// GET /v1/session tells a page whose change stream ended whether it was
+// signed out, which an EventSource never says; it is answered here, not by
+// the daemon's API.
+func TestSessionSaysWhetherSignedIn(t *testing.T) {
+	s, tok := newServer(t)
+	h := s.Handler()
+	if w := do(h, "GET", "/v1/session", nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("signed out: %d", w.Code)
+	}
+	if w := do(h, "GET", "/v1/session", func(r *http.Request) { r.AddCookie(&http.Cookie{Name: s.Cookie, Value: "nope"}) }); w.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: %d", w.Code)
+	}
+	w := do(h, "GET", "/v1/session", func(r *http.Request) { r.AddCookie(&http.Cookie{Name: s.Cookie, Value: tok}) })
+	if w.Code != http.StatusOK || w.Body.String() != `{"ok":true}` {
+		t.Fatalf("signed in: %d %s", w.Code, w.Body)
 	}
 }
 
