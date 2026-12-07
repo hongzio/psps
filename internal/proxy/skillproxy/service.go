@@ -64,7 +64,7 @@ func (Service) Fields() []proxy.Field {
 		{Key: "path", Kind: proxy.String, Flag: "path", Metavar: "DIR", Path: true,
 			Help: "the skill's folder, SKILL.md at its top, to copy in (replacing what is kept); left out, the one already in ~/.config/psps/skills/NAME is checked"},
 		{Key: "github", Kind: proxy.String, Flag: "github", Metavar: "OWNER/REPO[/PATH]", Lookup: true, LookupWith: []string{"ref"},
-			Help: "instead of --path: a public GitHub repository to fetch the skill from, as owner/repo (the skill called NAME in it), owner/repo/PATH (its folder) or a github.com address"},
+			Help: "instead of --path: a public GitHub repository to fetch the skill from, as owner/repo (the skill called NAME in it), owner/repo/PATH (its folder, or one with skills under it, the one called NAME) or a github.com address"},
 		{Key: "ref", Kind: proxy.String, Flag: "ref", Metavar: "REF",
 			Help: "with --github: the branch, tag or commit (default: the repository's default branch); on a skill from GitHub, follow REF instead and fetch it now"},
 		{Key: "update", Kind: proxy.Bool, Flag: "update",
@@ -148,7 +148,7 @@ func (s Service) Normalize(name string, env map[string]any) ([]string, error) {
 		if !force && s.changedHere(name, origin) {
 			return nil, proxy.Deny("%s was changed in %s since it was fetched; updating replaces that change: give --force to replace it", name, filepath.Join(s.dir(), name))
 		}
-		sp := Spec{Repo: origin.Repo, Ref: origin.Ref, Path: origin.Path, Exact: true}
+		sp := Spec{Repo: origin.Repo, Ref: origin.Ref, Path: origin.Path, Exact: true, only: true}
 		if sk, origin, warnings, err = s.fetch(ctx, name, sp, ref); err != nil {
 			return nil, fmt.Errorf("%s was left as it was: %w", name, err)
 		}

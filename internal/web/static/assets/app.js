@@ -169,6 +169,7 @@ const S = {
   login: null,
   checkOut: null,
   verifyOut: null, // the open verify report
+  skillRetry: null, // skills a save of several left, for its form to offer again
   verifying: null, // the isolation being measured
   starting: null, // the isolation being started
   tasksOpen: null, // the agent whose background tasks are listed
@@ -5295,8 +5296,8 @@ function rerender() {
   else if (S.view === 'isolations') renderIsolations()
   else if (S.view === 'setup') renderSetup()
 }
-function openForm(key) { S.openForm = key; rerender() }
-function closeForm() { S.openForm = null; S.login = null; S.checkOut = null; S.verifyOut = null; rerender() }
+function openForm(key) { S.openForm = key; S.skillRetry = null; rerender() }
+function closeForm() { S.openForm = null; S.login = null; S.checkOut = null; S.verifyOut = null; S.skillRetry = null; rerender() }
 
 // fieldControls draws a service's fields, the same list the CLI builds its
 // flags from, and reads them back as the CLI's edit: what was given is set,
@@ -5920,42 +5921,60 @@ function skillReview(s, e) {
 }
 
 // skillForm adds or edits a skill: from a folder of the Mac's, or from a
-// GitHub repository, whose skills are listed to pick one; the name is the
-// one its SKILL.md gives, filled in by the pick.
+// GitHub repository, whose skills are listed to pick from: any number of
+// them when adding, each under the name its SKILL.md gives; the one when
+// editing. Adding one, the name is filled in by the pick.
 function skillForm(s, e) {
   const o = skillOrigin(e)
+  // What a save of several left to retry: those that failed, with why.
+  const back = !e && S.skillRetry?.key === S.openForm ? S.skillRetry : null
   let from = o || !e ? 'github' : 'folder'
   const taken = new Set(S.envs.filter((x) => x.service === 'skill' && x.name !== e?.name).map((x) => x.name))
   const name = e ? null : h('input', { id: 'skill-name', placeholder: 'the name its SKILL.md gives', autocomplete: 'off' })
   let named = false
   name?.addEventListener('input', () => { named = !!name.value.trim() })
-  const repo = h('input', { id: 'skill-repo', class: 'mono', value: o ? skillWhere(o) : '', placeholder: 'owner/repo, or a github.com address', autocomplete: 'off', spellcheck: 'false' })
-  const ref = h('input', { id: 'skill-ref', class: 'mono', value: o ? o.ref : '', placeholder: 'the default branch', autocomplete: 'off', spellcheck: 'false' })
+  const repo = h('input', { id: 'skill-repo', class: 'mono', value: back ? back.repo : o ? skillWhere(o) : '', placeholder: 'owner/repo, or a github.com address', autocomplete: 'off', spellcheck: 'false' })
+  const ref = h('input', { id: 'skill-ref', class: 'mono', value: back ? back.ref : o ? o.ref : '', placeholder: 'the default branch', autocomplete: 'off', spellcheck: 'false' })
   const dir = h('input', { id: 'skill-path', class: 'mono', value: e?.config?.source || '', placeholder: '/Users/you/skills/pdf', autocomplete: 'off', spellcheck: 'false' })
-  const list = h('div', { class: 'skill-found', role: 'radiogroup', 'aria-label': 'Skills in the repository' })
-  const listHint = h('span', { class: 'hint' })
-  let choices = []
-  let picked = null
+  const many = !e
+  const list = h('div', { class: 'skill-found', role: many ? 'group' : 'radiogroup', 'aria-label': 'Skills in the repository' })
+  const listHint = h('span', { class: 'hint' }, back ? back.hint : '')
+  const nameField = name ? h('div', { class: 'field narrow' }, h('label', { for: 'skill-name' }, 'name'), name, h('span', { class: 'hint' }, 'what isolations expose; the name its SKILL.md gives')) : null
+  const err = h('p', { class: 'form-error' }, back ? back.err : '')
+  const save = h('button', { class: 'btn primary' }, 'Save')
+  let choices = back ? back.choices : []
+  // picked keeps the list's order.
+  let picked = back ? choices.filter((c) => back.picked.includes(c.name)) : []
+  let failed = new Map(back ? back.failed : [])
+  const several = () => many && from === 'github' && picked.length > 1
+  // Several picked, each takes its own name: there is none to type.
+  const syncName = () => {
+    if (nameField) nameField.hidden = several()
+    if (name && !named && picked.length === 1) name.value = picked[0].name
+    if (!save.disabled) save.textContent = several() ? `Save ${picked.length} skills` : 'Save'
+  }
   const drawList = () => {
     list.hidden = !choices.length
     list.replaceChildren(...choices.map((c) => {
       const off = taken.has(c.name) || (e && c.name !== e.name)
-      const on = picked === c
+      const on = picked.includes(c)
+      const why = failed.get(c.name)
       return h('button', {
-        type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: 'skill-pick' + (on ? ' on' : ''), disabled: off,
+        type: 'button', role: many ? 'checkbox' : 'radio', 'aria-checked': on ? 'true' : 'false', class: 'skill-pick' + (on ? ' on' : ''), disabled: off,
         onclick: () => {
-          picked = c
-          if (name && !named) name.value = c.name
+          picked = !many ? [c] : choices.filter((p) => (p === c ? !on : picked.includes(p)))
           drawList()
         },
-      }, h('span', { class: 'dot', 'aria-hidden': 'true' }),
+      }, many ? h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')) : h('span', { class: 'dot', 'aria-hidden': 'true' }),
       h('span', { class: 'skill-pick-text' },
         h('span', { class: 'skill-pick-line' }, h('span', { class: 'skill-pick-name' }, c.name), h('span', { class: 'skill-pick-path' }, c.value)),
-        c.note ? h('span', { class: 'hint' }, c.note) : null),
+        c.note ? h('span', { class: 'hint' }, c.note) : null,
+        why && !off ? h('span', { class: 'hint warn' }, why) : null),
       taken.has(c.name) ? h('span', { class: 'chip' }, 'already added') : null)
     }))
+    syncName()
   }
-  let asked = null
+  let asked = back ? back.asked : null
   let pending = null
   const lookup = () => {
     clearTimeout(pending)
@@ -5965,6 +5984,7 @@ function skillForm(s, e) {
       const key = JSON.stringify(set)
       if (!set.github || key === asked) return
       asked = key
+      failed = new Map()
       listHint.className = 'hint'
       listHint.textContent = 'Looking in the repository…'
       try {
@@ -5972,14 +5992,14 @@ function skillForm(s, e) {
         if (key !== asked) return
         choices = got || []
         const want = e ? e.name : name.value.trim()
-        picked = choices.find((c) => c.name === want && !taken.has(c.name)) || (choices.length === 1 && !taken.has(choices[0].name) ? choices[0] : null)
-        if (picked && name && !named) name.value = picked.name
+        const one = choices.find((c) => c.name === want && !taken.has(c.name)) || (choices.length === 1 && !taken.has(choices[0].name) ? choices[0] : null)
+        picked = one ? [one] : []
         listHint.textContent = choices.length ? `${plural(choices.length, 'skill')} in ${choices[0].where}` : 'No skill found there.'
       } catch (x) {
         if (x instanceof Unauthorized) { S.authed = false; render(); return }
         if (key !== asked) return
         choices = []
-        picked = null
+        picked = []
         listHint.className = 'hint warn'
         listHint.textContent = x.message
       }
@@ -5998,20 +6018,61 @@ function skillForm(s, e) {
       ...(from === 'github'
         ? [h('div', { class: 'field-row' },
           h('div', { class: 'field grow' }, h('label', { for: 'skill-repo' }, 'repository'), repo,
-            h('span', { class: 'hint' }, 'A public repository: owner/repo, owner/repo/PATH, or an address ending in /tree/REF/PATH')),
+            h('span', { class: 'hint' }, 'A public repository: owner/repo, owner/repo/PATH (a skill’s folder, or one with skills under it), or an address ending in /tree/REF/PATH')),
           h('div', { class: 'field' }, h('label', { for: 'skill-ref' }, 'ref'), ref,
             h('span', { class: 'hint' }, 'a branch is followed; a tag or commit stays put'))),
-        h('div', { class: 'field' }, h('label', null, 'skill'), list, listHint)]
+        h('div', { class: 'field' }, h('label', null, many ? 'skills' : 'skill'), list, listHint)]
         : [h('div', { class: 'field' }, h('label', { for: 'skill-path' }, 'path'), dir,
           h('span', { class: 'hint' }, 'the skill’s folder, SKILL.md at its top, to copy in'))]))
+    syncName()
   }
   draw()
   drawList()
   if (repo.value.trim()) lookup()
-  const err = h('p', { class: 'form-error' })
-  const save = h('button', { class: 'btn primary' }, 'Save')
+  // Back from a save of several, the list shows the first that failed.
+  if (back) requestAnimationFrame(() => {
+    const el = list.querySelector('.skill-pick.on')
+    if (el) list.scrollTop = el.offsetTop - list.offsetTop
+  })
+  // saveSeveral adds each picked skill in turn, each fetched on its own. The
+  // ones saved stay saved; any that failed are left picked, each with why.
+  const saveSeveral = async () => {
+    const todo = picked.slice()
+    const rf = ref.value.trim()
+    const done = []
+    const warns = []
+    failed = new Map()
+    save.disabled = true
+    for (const [i, c] of todo.entries()) {
+      save.textContent = `Fetching ${i + 1} of ${todo.length}…`
+      const set = { github: c.value }
+      if (rf) set.ref = rf
+      try {
+        const v = await api('POST', envPath(s.name, c.name), { set, clear: [] })
+        done.push(c.name)
+        for (const w of v.warnings || []) warns.push(`${c.name}: ${w}`)
+      } catch (x) {
+        if (x instanceof Unauthorized) { S.authed = false; render(); return }
+        failed.set(c.name, x.message)
+      }
+    }
+    if (done.length || warns.length) toast([done.length ? `${s.name}: ${done.join(', ')} saved` : '', ...warns].filter(Boolean).join(' — '))
+    if (failed.size) {
+      S.skillRetry = {
+        key: S.openForm, repo: repo.value, ref: ref.value, asked, hint: listHint.textContent, choices,
+        picked: [...failed.keys()], failed: [...failed],
+        err: `${failed.size} of ${todo.length} not saved: why is under each. Save tries them again.`,
+      }
+    } else {
+      S.openForm = null
+      S.skillRetry = null
+    }
+    await refreshServices()
+    renderServices()
+  }
   save.addEventListener('click', async () => {
     err.textContent = ''
+    if (several()) return saveSeveral()
     const n = e ? e.name : name.value.trim()
     if (!n) { err.textContent = 'A name is required: pick a skill, or type the name its SKILL.md gives.'; return }
     const set = {}
@@ -6024,7 +6085,7 @@ function skillForm(s, e) {
       const sameRepo = o && r === skillWhere(o)
       const sameRef = o && ref.value.trim() === o.ref
       if (!sameRepo) {
-        set.github = picked ? picked.value : r
+        set.github = picked.length ? picked[0].value : r
         if (ref.value.trim()) set.ref = ref.value.trim()
       } else if (!sameRef && ref.value.trim()) set.ref = ref.value.trim()
     }
@@ -6033,6 +6094,7 @@ function skillForm(s, e) {
     try {
       const v = await api(e ? 'PATCH' : 'POST', envPath(s.name, n), { set, clear: [] })
       S.openForm = null
+      S.skillRetry = null
       const vo = skillOrigin(v)
       toast([`${s.name}/${n} saved` + (vo ? ` from ${skillWhere(vo)} @ ${shortSha(vo.commit)}` : ''), ...(v.warnings || [])].join(' — '))
       await refreshServices()
@@ -6041,12 +6103,12 @@ function skillForm(s, e) {
       if (x instanceof Unauthorized) { S.authed = false; render(); return }
       err.textContent = x.message
       save.disabled = false
-      save.textContent = 'Save'
+      syncName()
     }
   })
   return h('div', { class: 'subform' },
     body,
-    name ? h('div', { class: 'field narrow' }, h('label', { for: 'skill-name' }, 'name'), name, h('span', { class: 'hint' }, 'what isolations expose; the name its SKILL.md gives')) : null,
+    nameField,
     err,
     h('div', { class: 'actions' }, save, h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
 }

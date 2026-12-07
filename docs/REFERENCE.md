@@ -1753,6 +1753,7 @@ Or fetch one from a public GitHub repository, as `npx skills add` does:
 ```sh
 psps env add skill pdf --github anthropics/skills          # the skill called pdf in it, wherever it is
 psps env add skill pdf --github anthropics/skills/skills/pdf   # ...or its folder, named
+psps env add skill pdf --github acme/tools/plugins/docs    # ...or a folder it is under
 psps env add skill pdf --github https://github.com/anthropics/skills/tree/main/skills/pdf
 psps env add skill pdf --github anthropics/skills --ref v1.2.0   # a tag or commit stays put
 psps env choices skill pdf github --github anthropics/skills     # the skills it has
@@ -1764,11 +1765,12 @@ psps env edit skill pdf --ref main             # follow another ref, fetched now
 Without a folder, a repository is searched for the skill whose `name` is
 NAME: its top folder, `skills/`, `.claude/skills`, `.codex/skills`,
 `.agents/skills`, then up to 4 folders down (`node_modules` aside); a skill
-there not by that name lists the names it has. The daemon fetches it over
-HTTPS (the GitHub API's tarball, no `git` needed), checks it as it would a
-folder, links refused, and keeps it in the same place; the isolation never
-reaches GitHub for it. Only public repositories, and GitHub's limit of 60
-unauthenticated requests an hour from the Mac applies.
+there not by that name lists the names it has. A folder given that has no
+SKILL.md of its own is searched the same way, from there down. The daemon
+fetches it over HTTPS (the GitHub API's tarball, no `git` needed), checks it
+as it would a folder, links refused, and keeps it in the same place; the
+isolation never reaches GitHub for it. Only public repositories, and
+GitHub's limit of 60 unauthenticated requests an hour from the Mac applies.
 
 The env keeps where it came from: the repository, the ref it follows, the
 folder, the commit it was fetched at and that folder's git tree. Nothing is

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hongzio/psps/internal/proxy"
 )
 
 func TestASourceIsReadAsGitHubSpellsIt(t *testing.T) {
@@ -156,10 +158,30 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		js(out)
 	case strings.HasPrefix(p, "/repos/acme/skills/git/trees/"):
-		files := f.commits[strings.TrimPrefix(p, "/repos/acme/skills/git/trees/")]
+		// A commit's tree, or a folder's by the id contents gave it.
+		id := strings.TrimPrefix(p, "/repos/acme/skills/git/trees/")
+		files, dir := f.commits[id], ""
+		for _, fs := range f.commits {
+			for k := range fs {
+				for d := path.Dir(k); files == nil && d != "."; d = path.Dir(d) {
+					if treeOf(fs, d) == id {
+						files, dir = fs, d
+					}
+				}
+			}
+		}
+		if files == nil {
+			http.NotFound(w, r)
+			return
+		}
 		var tree []map[string]string
 		for k := range files {
-			tree = append(tree, map[string]string{"path": k, "type": "blob"})
+			if rel, ok := strings.CutPrefix(k, dir+"/"); ok || dir == "" {
+				if dir == "" {
+					rel = k
+				}
+				tree = append(tree, map[string]string{"path": rel, "type": "blob"})
+			}
 		}
 		js(map[string]any{"tree": tree})
 	case strings.HasPrefix(p, "/raw/acme/skills/"):
@@ -380,5 +402,77 @@ func TestAnAddressNamesTheBranchAndFolder(t *testing.T) {
 	cs, err := s.Choices(context.Background(), "github", map[string]any{"github": "acme/skills", "ref": "feature/x"}, nil)
 	if err != nil || len(cs) != 1 || cs[0].Name != "pdf" || cs[0].Value != "acme/skills/skills/pdf" || cs[0].Note != "The feature's." {
 		t.Fatalf("%+v %v", cs, err)
+	}
+}
+
+func TestAFolderWithNoSkillOfItsOwnIsSearched(t *testing.T) {
+	gh, s := newFakeGitHub(t)
+	gh.push("main", map[string]fakeFile{
+		"plugins/docs/skills/pdf/SKILL.md":  skillMD("pdf", "Read PDFs."),
+		"plugins/docs/skills/xlsx/SKILL.md": skillMD("xlsx", "Spreadsheets."),
+		"plugins/docs/README.md":            {body: "# docs\n"},
+		"plugins/other/SKILL.md":            skillMD("other", "Its own."),
+		"plugins/other/inner/SKILL.md":      skillMD("inner", "Under a skill."),
+		"plugins/empty/README.md":           {body: "# nothing\n"},
+		"plugins/bad/skill.md":              skillMD("bad", "Lower case."),
+		"skills/top/SKILL.md":               skillMD("top", "Outside the folder."),
+	})
+	ctx := context.Background()
+	names := func(cs []proxy.Choice) string {
+		var out []string
+		for _, c := range cs {
+			out = append(out, c.Name+"="+c.Value)
+		}
+		return strings.Join(out, " ")
+	}
+
+	// A folder of skills lists the skills under it, and only those.
+	cs, err := s.Choices(ctx, "github", map[string]any{"github": "acme/skills/plugins/docs"}, nil)
+	if err != nil || names(cs) != "pdf=acme/skills/plugins/docs/skills/pdf xlsx=acme/skills/plugins/docs/skills/xlsx" {
+		t.Fatalf("%s %v", names(cs), err)
+	}
+	// A skill's own folder is that skill, not what is under it.
+	cs, err = s.Choices(ctx, "github", map[string]any{"github": "acme/skills/plugins/other"}, nil)
+	if err != nil || names(cs) != "other=acme/skills/plugins/other" {
+		t.Fatalf("%s %v", names(cs), err)
+	}
+	// An address naming only the branch is the whole repository.
+	cs, err = s.Choices(ctx, "github", map[string]any{"github": "https://github.com/acme/skills/tree/main"}, nil)
+	if err != nil || !strings.Contains(names(cs), "top=acme/skills/skills/top@main") || !strings.Contains(names(cs), "pdf=") {
+		t.Fatalf("%s %v", names(cs), err)
+	}
+	if _, err := s.Choices(ctx, "github", map[string]any{"github": "acme/skills/plugins/empty"}, nil); err == nil || !strings.Contains(err.Error(), "nor in a folder under it") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := s.Choices(ctx, "github", map[string]any{"github": "acme/skills/plugins/nowhere"}, nil); err == nil || !strings.Contains(err.Error(), "no folder plugins/nowhere") {
+		t.Fatalf("%v", err)
+	}
+
+	// Added from the folder, by name, it keeps the skill's own folder.
+	env := map[string]any{"github": "acme/skills/plugins/docs"}
+	if _, err := s.Normalize("xlsx", env); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := originOf(env); o.Path != "plugins/docs/skills/xlsx" || env["description"] != "Spreadsheets." {
+		t.Fatalf("%v", env)
+	}
+	if _, err := s.Normalize("top", map[string]any{"github": "acme/skills/plugins/docs"}); err == nil || !strings.Contains(err.Error(), "acme/skills/plugins/docs @ main has no skill named top; it has: pdf, xlsx") {
+		t.Fatalf("%v", err)
+	}
+	// A folder with no skill under it is read as one, and its check says why not.
+	if _, err := s.Normalize("bad", map[string]any{"github": "acme/skills/plugins/bad"}); err == nil || !strings.Contains(err.Error(), "must be named SKILL.md") {
+		t.Fatalf("%v", err)
+	}
+
+	// An update reads the skill's folder alone: a skill found under it
+	// once its own SKILL.md is gone is not taken in its place.
+	gh.push("main", map[string]fakeFile{
+		"plugins/docs/skills/xlsx/README.md":       {body: "moved\n"},
+		"plugins/docs/skills/xlsx/v2/SKILL.md":     skillMD("xlsx", "Moved down."),
+		"plugins/docs/skills/xlsx/v2/notes/one.md": {body: "1\n"},
+	})
+	env["update"] = true
+	if _, err := s.Normalize("xlsx", env); err == nil || !strings.Contains(err.Error(), "no SKILL.md") {
+		t.Fatalf("an update took a skill under its folder: %v %v", env, err)
 	}
 }

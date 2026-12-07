@@ -96,9 +96,13 @@ type Spec struct {
 	Repo string
 	Ref  string
 	Path string
-	// Exact: Path names the folder (even the top, empty), so nothing is
-	// searched for.
+	// Exact: Path was given (even the top, empty), so the repository is
+	// not searched as a whole. The folder is the skill's when it has a
+	// SKILL.md; one without is searched for the skills under it.
 	Exact bool
+	// only: Path is the skill's folder and is not searched under, as an
+	// update reads the folder a kept skill came from.
+	only bool
 	// refPath is what follows /tree/ or /blob/ in an address, a ref and
 	// then a path, split only once the repository says which refs it has.
 	refPath []string
@@ -436,17 +440,26 @@ func rank(dir string) int {
 	return -1
 }
 
-// skills finds the skills in the repository at commit sha. When name is
-// given, one whose folder is so named is read first, and the search stops
-// at the first that is called name.
+// skills finds the skills in the repository at r's commit, under r.Path:
+// its tree alone is read, and where a skill is ranked from it. When name
+// is given, one whose folder is so named is read first, and the search
+// stops at the first that is called name.
 func (g github) skills(ctx context.Context, r resolved, name string) ([]Found, error) {
+	tree := r.commit
+	if r.Path != "" {
+		t, err := g.tree(ctx, r.Repo, r.commit, r.top, r.Path)
+		if err != nil {
+			return nil, err
+		}
+		tree = t
+	}
 	var t struct {
 		Tree []struct {
 			Path, Type string
 		} `json:"tree"`
 		Truncated bool `json:"truncated"`
 	}
-	if err := g.getJSON(ctx, "/repos/"+r.Repo+"/git/trees/"+r.commit+"?recursive=1", &t); err != nil {
+	if err := g.getJSON(ctx, "/repos/"+r.Repo+"/git/trees/"+tree+"?recursive=1", &t); err != nil {
 		if errors.Is(err, errMissing) {
 			return nil, missingRepo(r.Repo)
 		}
@@ -462,11 +475,11 @@ func (g github) skills(ctx context.Context, r resolved, name string) ([]Found, e
 			dir = ""
 		}
 		if k := rank(dir); k >= 0 {
-			cands = append(cands, Found{Path: dir, rank: k})
+			cands = append(cands, Found{Path: path.Join(r.Path, dir), rank: k})
 		}
 	}
 	if len(cands) == 0 && t.Truncated {
-		return nil, proxy.Deny("github.com/%s is too large to search for skills: give the skill's folder, owner/repo/PATH", r.Repo)
+		return nil, proxy.Deny("github.com/%s is too large to search for skills: give the skill's folder, owner/repo/PATH", strings.TrimSuffix(r.Repo+"/"+r.Path, "/"))
 	}
 	slices.SortStableFunc(cands, func(a, b Found) int {
 		if a.rank != b.rank {
@@ -510,6 +523,19 @@ func (g github) skills(ctx context.Context, r resolved, name string) ([]Found, e
 	return out, nil
 }
 
+// own is the skill r's folder is, when r names a folder and the SKILL.md
+// in it gives a name; nil, and skills are searched for instead.
+func (g github) own(ctx context.Context, r resolved) *Found {
+	if !r.Exact {
+		return nil
+	}
+	f := Found{Path: r.Path}
+	if g.frontmatter(ctx, r, &f); f.Name == "" {
+		return nil
+	}
+	return &f
+}
+
 // frontmatter fills in c's name and description from its SKILL.md; one
 // that cannot be read leaves them empty.
 func (g github) frontmatter(ctx context.Context, r resolved, c *Found) {
@@ -547,7 +573,7 @@ func pick(r resolved, found []Found, name string) (Found, []string, error) {
 		}
 	}
 	if len(hit) == 0 {
-		where := r.Repo + " @ " + r.Ref
+		where := strings.TrimSuffix(r.Repo+"/"+r.Path, "/") + " @ " + r.Ref
 		if len(found) == 0 {
 			return Found{}, nil, proxy.Deny("%s has no SKILL.md in its top folder, skills/, .claude/skills, .codex/skills or .agents/skills, nor 4 folders down: give the skill's folder, owner/repo/PATH", where)
 		}
@@ -694,16 +720,20 @@ func (s Service) fetch(ctx context.Context, name string, sp Spec, ref string) (S
 		return Skill{}, Origin{}, nil, err
 	}
 	var warnings []string
-	if !r.Exact {
+	if !r.only && g.own(ctx, r) == nil {
 		found, err := g.skills(ctx, r, name)
 		if err != nil {
 			return Skill{}, Origin{}, nil, err
 		}
-		f, w, err := pick(r, found, name)
-		if err != nil {
-			return Skill{}, Origin{}, nil, err
+		// A folder with no skill under it is read as the skill's, for
+		// the check to say why it is none.
+		if len(found) > 0 || !r.Exact {
+			f, w, err := pick(r, found, name)
+			if err != nil {
+				return Skill{}, Origin{}, nil, err
+			}
+			r.Path, warnings = f.Path, w
 		}
-		r.Path, warnings = f.Path, w
 	}
 	files, err := g.files(ctx, r, r.Path)
 	if err != nil {

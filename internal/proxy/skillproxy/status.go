@@ -197,15 +197,12 @@ func (s Service) Choices(ctx context.Context, field string, env map[string]any, 
 		return nil, err
 	}
 	var found []Found
-	if r.Exact {
-		f := Found{Path: r.Path}
-		g.frontmatter(ctx, r, &f)
-		if f.Name == "" {
-			return nil, proxy.Deny("%s has no readable SKILL.md in %s at %s", r.Repo, orTop(r.Path), short(r.commit))
-		}
-		found = []Found{f}
+	if f := g.own(ctx, r); f != nil {
+		found = []Found{*f}
 	} else if found, err = g.skills(ctx, r, ""); err != nil {
 		return nil, err
+	} else if len(found) == 0 && r.Exact {
+		return nil, proxy.Deny("%s has no readable SKILL.md in %s at %s, nor in a folder under it", r.Repo, orTop(r.Path), short(r.commit))
 	}
 	out := make([]proxy.Choice, 0, len(found))
 	for _, f := range found {
