@@ -5991,18 +5991,19 @@ function skillForm(s, e) {
   const seg = (id, label) => h('button', { type: 'button', role: 'radio', class: 'btn opt' + (from === id ? ' on' : ''), 'aria-checked': from === id ? 'true' : 'false', onclick: () => { from = id; draw() } }, label)
   const body = h('div', { class: 'skill-from' })
   const draw = () => {
+    // replaceChildren, unlike h(), does not flatten: an array arm is spread.
     body.replaceChildren(
       h('div', { class: 'field' }, h('label', null, 'from'),
         h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Where the skill comes from' }, seg('folder', 'Folder on the Mac'), seg('github', 'GitHub'))),
-      from === 'github'
+      ...(from === 'github'
         ? [h('div', { class: 'field-row' },
           h('div', { class: 'field grow' }, h('label', { for: 'skill-repo' }, 'repository'), repo,
             h('span', { class: 'hint' }, 'A public repository: owner/repo, owner/repo/PATH, or an address ending in /tree/REF/PATH')),
           h('div', { class: 'field' }, h('label', { for: 'skill-ref' }, 'ref'), ref,
             h('span', { class: 'hint' }, 'a branch is followed; a tag or commit stays put'))),
         h('div', { class: 'field' }, h('label', null, 'skill'), list, listHint)]
-        : h('div', { class: 'field' }, h('label', { for: 'skill-path' }, 'path'), dir,
-          h('span', { class: 'hint' }, 'the skill’s folder, SKILL.md at its top, to copy in')))
+        : [h('div', { class: 'field' }, h('label', { for: 'skill-path' }, 'path'), dir,
+          h('span', { class: 'hint' }, 'the skill’s folder, SKILL.md at its top, to copy in'))]))
   }
   draw()
   drawList()
