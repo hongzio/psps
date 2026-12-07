@@ -1035,3 +1035,13 @@ func TestClaudeKeepsTasksOutputAndThoseThatEnded(t *testing.T) {
 		t.Fatalf("restored: %+v", st)
 	}
 }
+
+// A Skill call names the skill it loads, so a reader sees which one.
+func TestToolSummaryNamesTheSkill(t *testing.T) {
+	if got := toolSummary("Skill", json.RawMessage(`{"skill":"psps-kis"}`)); got != "psps-kis" {
+		t.Errorf("Skill summary %q", got)
+	}
+	if got := toolSummary("Bash", json.RawMessage(`{"command":"ls","description":"list"}`)); got != "ls" {
+		t.Errorf("Bash summary %q", got)
+	}
+}

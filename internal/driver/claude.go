@@ -989,7 +989,8 @@ func toolSummary(name string, input json.RawMessage) string {
 	if json.Unmarshal(input, &m) != nil {
 		return ""
 	}
-	for _, k := range []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt"} {
+	// skill is the Skill tool's: which skill was loaded.
+	for _, k := range []string{"command", "file_path", "path", "pattern", "url", "query", "skill", "description", "prompt"} {
 		if s, ok := m[k].(string); ok && s != "" {
 			return s
 		}
