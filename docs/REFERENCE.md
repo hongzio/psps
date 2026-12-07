@@ -677,6 +677,7 @@ tests included. Inside the isolation they are fixed loopback addresses:
 127.0.0.1:3029   mail       PSPS_MAIL_URL, each agent's own (see Mail); PSPS_CRON_URL, PSPS_TEAM_URL
                             and PSPS_CONTROL_URL too (see Cron, Teams, Control)
 127.0.0.1:3030   Linear     LINEAR_MCP_URL; every agent gets it as an MCP server
+127.0.0.1:3031   KIS        KIS_BASE_URL (KIS_APP_KEY holds a workspace token)
 ```
 
 The proxies run inside the daemon; nothing of theirs listens on the Mac. Each isolation
@@ -923,7 +924,42 @@ psps iso expose dev linear work
 ```
 
 Port 3030 came after the others: an isolation made before it serves Linear
-after `psps iso upgrade NAME`. Services that are MCP servers reach agents at launch
+after `psps iso upgrade NAME`.
+
+KIS is 한국투자증권's Open API, REST only, behind a table of every endpoint
+KIS's official examples call
+([open-trading-api](https://github.com/koreainvestment/open-trading-api),
+read by `internal/proxy/kisproxy/gentable.go`): a path outside it, or a
+`tr_id` the path does not take, is not forwarded. An env opens markets
+(`domestic-stock` with ETF/ETN/ELW, `overseas-stock`,
+`domestic-futureoption`, `overseas-futureoption`, `domestic-bond`) and
+families: `quote` (시세), `account` (잔고·체결·예수금 조회) and `order`
+(주문·정정·취소·예약), which places orders with no confirmation. A request that names
+an account (CANO and ACNT_PRDT_CD, in a GET's query or a POST's body) must
+name one on the env's list; `=account` reads an account but never orders on
+it. One app key may open several accounts; `psps env check` reads each
+one's balance to tell. KIS has no deposit, withdrawal or transfer API.
+
+```sh
+psps env add kis main --allow-account 12345678-01      # quotes and account reads, every market
+psps env secret kis main                 # appkey and appsecret
+psps env edit kis main --allow-api quote --allow-api account --allow-api order
+                                         # orders too; the list is replaced
+psps env check kis main                  # a token, a quote, every account's balance
+psps env add kis mock --mode paper --allow-account 50012345-01
+                                         # 모의투자: its own keys, server and accounts
+psps iso expose dev kis main
+```
+
+The access token is the daemon's: KIS sends a KakaoTalk message for each one
+it issues and issues one a minute, so it is kept beside the key in the
+credentials file and issued again only near its end or when KIS refuses it
+(once, and the request is sent again). An isolation's own `/oauth2/tokenP` is
+answered by the proxy with its workspace token and never reaches KIS. The
+rate is KIS's per app key, a little under it (18 a second real, 2 paper),
+across every isolation. Real-time WebSocket quotes are not proxied. Port 3031
+came after 3030: an isolation made before it serves KIS after `psps iso
+upgrade NAME`. Services that are MCP servers reach agents at launch
 — Claude Code through `--mcp-config /etc/psps/mcp.json`, Codex through `-c
 mcp_servers.…` — so neither tool's own configuration is touched.
 

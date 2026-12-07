@@ -18,8 +18,8 @@ import "time"
 // proxies need; 3 lets the tunnel connect the daemon to the isolation's own
 // loopback, which forwarded ports need; 4 opens 3030 (Linear's) as well; 5
 // syncs binary files and prunes what a skill no longer has; 6 manages paths
-// named psps as well as gero, gero's name before.
-const Version = "6"
+// named psps as well as gero, gero's name before; 7 opens 3031 (KIS's).
+const Version = "7"
 
 // ProxiesVersion and ForwardsVersion are the first shims that serve the
 // credential proxies and forwarded ports, SkillsVersion the first that
@@ -126,13 +126,17 @@ type AgentInfo struct {
 // opens nothing outside this range.
 const (
 	TunnelPortLo = 3020
-	TunnelPortHi = 3030
+	TunnelPortHi = 3031
 )
 
 // PortVersion is the first shim whose tunnel opens port: the ones past
-// 3029 came after the range first stopped there.
+// 3029 came after the range first stopped there, and 3031 after it
+// stopped at 3030.
 func PortVersion(port int) string {
-	if port > 3029 {
+	switch {
+	case port > 3030:
+		return "7"
+	case port > 3029:
 		return "4"
 	}
 	return ProxiesVersion

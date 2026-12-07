@@ -16,6 +16,7 @@ import (
 	"github.com/hongzio/psps/internal/proxy/grafanaproxy"
 	"github.com/hongzio/psps/internal/proxy/jobproxy"
 	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
+	"github.com/hongzio/psps/internal/proxy/kisproxy"
 	"github.com/hongzio/psps/internal/proxy/linearproxy"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
 	"github.com/hongzio/psps/internal/proxy/notionproxy"
@@ -39,6 +40,7 @@ func Registry() *proxy.Registry {
 		slackproxy.Service{},
 		notionproxy.Service{},
 		linearproxy.Service{},
+		kisproxy.Service{},
 		shareproxy.Service{},
 		skillproxy.Service{},
 		portproxy.Service{},

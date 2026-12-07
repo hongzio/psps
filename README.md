@@ -314,7 +314,7 @@ no one approving each step, inside a box that holds even if it misbehaves:
 |---|---|
 | 📦 **A VM per isolation** | Each isolation gets its own lightweight Linux VM: from libkrun, run by psps itself (the default, which gives the memory and disk a VM frees back to the Mac), or from Apple's `container` (install it yourself). It doesn't see your files unless you share a folder, read-only by default |
 | 🧱 **A measured fence** | Each isolation reaches the internet but not the Mac or the LAN, over IPv4 and IPv6: a krun VM's own network drops the rest, and for a `container` VM pf does, through a small root helper. **The daemon tests the fence from inside** against every address your Mac has, and agents take no turns until the test passes |
-| 🔑 **Credentials it can use but never read** | git, AWS, Postgres, Slack, Notion, Linear and more go through proxies on the Mac. Each proxy adds your credential and checks the request against an allowlist, so the agent never sees the token. On disk the credentials are encrypted |
+| 🔑 **Credentials it can use but never read** | git, AWS, Postgres, Slack, Notion, Linear, 한국투자증권 (KIS) and more go through proxies on the Mac. Each proxy adds your credential and checks the request against an allowlist, so the agent never sees the token. On disk the credentials are encrypted |
 | 🙋 **Approvals if you want them** | `never` · `auto` (a reviewer model checks each action) · `ask` · `default`, set per agent at any time |
 
 ```sh

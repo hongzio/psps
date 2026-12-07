@@ -494,15 +494,16 @@ func TestARenamedEnvIsServedUnderItsNewName(t *testing.T) {
 	}
 }
 
-// A shim from before 3030 is not asked for it, so the ports it does open
-// keep their proxies; one that says nothing is taken to be current.
+// A shim from before 3030 (or 3031) is not asked for it, so the ports it
+// does open keep their proxies; one that says nothing is taken to be current.
 func TestAnOldShimIsNotAskedForPortsItRefuses(t *testing.T) {
-	m := &Manager{versions: map[string]string{"old": "3", "new": shimproto.Version}}
+	m := &Manager{versions: map[string]string{"old": "3", "six": "6", "new": shimproto.Version}}
 	for _, c := range []struct {
 		iso  string
 		port int
 		want bool
-	}{{"old", 3028, true}, {"old", 3030, false}, {"new", 3030, true}, {"unknown", 3030, true}} {
+	}{{"old", 3028, true}, {"old", 3030, false}, {"new", 3030, true}, {"unknown", 3030, true},
+		{"six", 3030, true}, {"six", 3031, false}, {"new", 3031, true}} {
 		if got := m.shimOpens(c.iso, c.port); got != c.want {
 			t.Errorf("%s:%d %v", c.iso, c.port, got)
 		}

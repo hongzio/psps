@@ -33,6 +33,7 @@ var Fields = map[string][]string{
 	"grafana":    {"token"},
 	"notion":     {"client_id", "refresh_token"},
 	"linear":     {"client_id", "refresh_token"},
+	"kis":        {"appkey", "appsecret"},
 	// git's is optional: an env with a token command needs none.
 	"git": {"token"},
 	// Agent CLI accounts (a Claude token, an API key), by account name.
@@ -41,10 +42,12 @@ var Fields = map[string][]string{
 
 // Optional fields are kept when present and never demanded: notion's and
 // linear's access tokens are minted from the refresh token whenever they
-// are missing or stale.
+// are missing or stale, and kis's from the app key, kept because KIS
+// messages the account holder for each one it issues.
 var Optional = map[string][]string{
 	"notion": {"access_token", "expires_at"},
 	"linear": {"access_token", "expires_at"},
+	"kis":    {"access_token", "expires_at"},
 }
 
 // LoginServices have sections written by a browser login rather than by
