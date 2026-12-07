@@ -1748,7 +1748,7 @@ psps env check skill pdf                        # what is kept, and anything wor
 psps env rm skill pdf                           # gone from the Mac and every isolation
 ```
 
-Or fetch one from a public GitHub repository, as `npx skills add` does:
+Or fetch one from a GitHub repository, as `npx skills add` does:
 
 ```sh
 psps env add skill pdf --github anthropics/skills          # the skill called pdf in it, wherever it is
@@ -1760,6 +1760,7 @@ psps env choices skill pdf github --github anthropics/skills     # the skills it
 psps env check skill pdf                       # is the repository ahead of what is kept?
 psps env edit skill pdf --update               # take what its ref has now
 psps env edit skill pdf --ref main             # follow another ref, fetched now
+psps env add skill plan --github me/skills --git-env mine   # a private one, read with git env mine's token
 ```
 
 Without a folder, a repository is searched for the skill whose `name` is
@@ -1769,8 +1770,15 @@ there not by that name lists the names it has. A folder given that has no
 SKILL.md of its own is searched the same way, from there down. The daemon
 fetches it over HTTPS (the GitHub API's tarball, no `git` needed), checks it
 as it would a folder, links refused, and keeps it in the same place; the
-isolation never reaches GitHub for it. Only public repositories, and
-GitHub's limit of 60 unauthenticated requests an hour from the Mac applies.
+isolation never reaches GitHub for it. A public repository is read
+unauthenticated, under GitHub's limit of 60 requests an hour from the Mac.
+A private one is read with a git env's token (`--git-env NAME`: the one
+stored for it, or what its token command prints), which stays on the Mac:
+the skill env keeps the git env's name, so its checks and updates read the
+same way, and `--git-env -` goes back to reading it unauthenticated. The
+git env's allowlist is not consulted, nor changed: it says what the
+isolations that have the git env reach, and the skill is fetched by the
+daemon, not by them.
 
 The env keeps where it came from: the repository, the ref it follows, the
 folder, the commit it was fetched at and that folder's git tree. Nothing is

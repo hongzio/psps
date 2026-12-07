@@ -303,6 +303,21 @@ func (in *instance) credential(env string, e Env) (string, error) {
 	return in.token(env, e.TokenCommand).Get()
 }
 
+// Credential is git env's token for a request the daemon makes itself
+// (skill: a private repository a skill is fetched from): the one stored
+// for it, or else what its token command prints.
+func Credential(c *creds.Store, env string, cfg json.RawMessage) (string, error) {
+	if token, ok := storedToken(c, env); ok {
+		return token, nil
+	}
+	var e Env
+	json.Unmarshal(cfg, &e)
+	if len(e.TokenCommand) == 0 {
+		return "", proxy.Deny("git env %s has no credential; store a token with `psps env secret git %s`", env, env)
+	}
+	return NewTokenSource(e.TokenCommand, 0).Get()
+}
+
 func storedToken(c *creds.Store, env string) (string, bool) {
 	if c == nil {
 		return "", false

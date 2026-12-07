@@ -405,7 +405,8 @@ Mac.
 `psps env add skill pdf --path ~/skills/pdf` checks the skill the way both
 CLIs read it, refuses a broken one rather than dropping it silently, and
 installs it for Claude Code and Codex alike. `--github anthropics/skills`
-fetches one from a public GitHub repository instead.
+fetches one from a GitHub repository instead (a private one with
+`--git-env NAME`, a git env whose token opens it).
 </details>
 
 ## The fine print

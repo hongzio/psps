@@ -59,6 +59,9 @@ type fakeGitHub struct {
 	refs    map[string]string
 	commits map[string]map[string]fakeFile
 	calls   int
+	// token, when set, makes the repository private: GitHub answers 404
+	// to a request without it.
+	token string
 }
 
 type fakeFile struct {
@@ -115,6 +118,10 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.calls++
 	p := r.URL.Path
+	if f.token != "" && r.Header.Get("Authorization") != "token "+f.token {
+		http.Error(w, "{}", 404)
+		return
+	}
 	commit := func(ref string) (string, bool) {
 		if sha, ok := f.refs[ref]; ok {
 			return sha, true
@@ -290,7 +297,7 @@ func TestASkillIsFetchedFromGitHubAndUpdatedWhenAsked(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.Dir, "linky")); err == nil {
 		t.Fatal("a refused skill was kept")
 	}
-	if _, err := s.Normalize("pdf", map[string]any{"github": "acme/nothing"}); err == nil || !strings.Contains(err.Error(), "public repositories only") {
+	if _, err := s.Normalize("pdf", map[string]any{"github": "acme/nothing"}); err == nil || !strings.Contains(err.Error(), "--git-env NAME") {
 		t.Fatalf("%v", err)
 	}
 
@@ -555,5 +562,64 @@ func TestWhatBecameOfASkillUpstreamIsToldApart(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(s.Dir, n, "SKILL.md")); err != nil {
 			t.Errorf("%s's kept copy went: %v", n, err)
 		}
+	}
+}
+
+// A private repository is read with a git env's token, which the daemon
+// looks up; the env is kept, so an update and a check read it the same way.
+func TestAPrivateRepositoryIsReadWithAGitEnvsToken(t *testing.T) {
+	gh, s := newFakeGitHub(t)
+	gh.token = "secret"
+	gh.push("main", map[string]fakeFile{"skills/pdf/SKILL.md": skillMD("pdf", "Read PDFs.")})
+	var asked []string
+	s.Token = func(_ context.Context, env string) (string, error) {
+		asked = append(asked, env)
+		if env != "hongzio" {
+			return "", proxy.Deny("there is no git env %s", env)
+		}
+		return "secret", nil
+	}
+
+	if _, err := s.Normalize("pdf", map[string]any{"github": "acme/skills"}); err == nil || !strings.Contains(err.Error(), "--git-env NAME") {
+		t.Fatalf("unauthenticated: %v", err)
+	}
+	if _, err := s.Normalize("pdf", map[string]any{"github": "acme/skills", "git_env": "nobody"}); err == nil || !strings.Contains(err.Error(), "no git env nobody") {
+		t.Fatalf("an unknown env: %v", err)
+	}
+	env := map[string]any{"github": "acme/skills", "git_env": "hongzio"}
+	if _, err := s.Normalize("pdf", env); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := originOf(env); o.GitEnv != "hongzio" || o.Path != "skills/pdf" {
+		t.Fatalf("origin %+v", o)
+	}
+	if _, ok := env["git_env"]; ok {
+		t.Fatalf("git_env stored beside the origin: %v", env)
+	}
+
+	gh.push("main", map[string]fakeFile{"skills/pdf/SKILL.md": skillMD("pdf", "Read PDFs, faster.")})
+	cfg, _ := json.Marshal(env)
+	if out, err := s.Check(context.Background(), "pdf", cfg, nil); err != nil || !strings.Contains(out, "update") {
+		t.Fatalf("check: %s %v", out, err)
+	}
+	env["update"] = true
+	if _, err := s.Normalize("pdf", env); err != nil || env["description"] != "Read PDFs, faster." {
+		t.Fatalf("update: %v %v", err, env)
+	}
+	// - reads it unauthenticated again, which a private one refuses.
+	env["update"], env["git_env"] = true, "-"
+	if _, err := s.Normalize("pdf", env); err == nil || !strings.Contains(err.Error(), "left as it was") {
+		t.Fatalf("unauthenticated update: %v", err)
+	}
+	if slices.Contains(asked, "") {
+		t.Fatalf("a token was asked for no env: %q", asked)
+	}
+	// The form's list of skills reads it the same way.
+	if cs, err := s.Choices(context.Background(), "github", map[string]any{"github": "acme/skills", "git_env": "hongzio"}, nil); err != nil || len(cs) != 1 || cs[0].Name != "pdf" {
+		t.Fatalf("choices %v %v", cs, err)
+	}
+	// --path has no repository to read.
+	if _, err := s.Normalize("pdf", map[string]any{"path": t.TempDir(), "git_env": "hongzio"}); err == nil || !strings.Contains(err.Error(), "--git-env") {
+		t.Fatalf("--path with --git-env: %v", err)
 	}
 }

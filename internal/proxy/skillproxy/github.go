@@ -25,8 +25,9 @@ import (
 	"github.com/hongzio/psps/internal/proxy"
 )
 
-// A skill can come from a public GitHub repository instead of a folder of
-// the Mac's, as `npx skills add owner/repo` takes one: the daemon fetches
+// A skill can come from a GitHub repository instead of a folder of the
+// Mac's, as `npx skills add owner/repo` takes one (a private one with a git
+// env's token, which stays on the Mac): the daemon fetches
 // it, checks it as it would check a folder, and keeps it the same way. Where
 // it came from is kept in its env as its Origin, so it can be checked
 // against what the repository has now and updated, by the operator only:
@@ -59,6 +60,9 @@ type Origin struct {
 	// on the Mac since.
 	Digest    string    `json:"digest"`
 	FetchedAt time.Time `json:"fetched_at"`
+	// GitEnv is the git env whose token reads the repository; empty, it
+	// is read unauthenticated, as a public one.
+	GitEnv string `json:"git_env,omitempty"`
 }
 
 func (o Origin) where() string {
@@ -189,15 +193,27 @@ func ParseSpec(s string) (Spec, error) {
 	return sp, nil
 }
 
-// github is the GitHub API and raw files, unauthenticated: public
-// repositories only.
+// github is the GitHub API and raw files, with a git env's token when
+// token is set, and otherwise unauthenticated: public repositories only.
 type github struct {
 	api, raw string
 	c        *http.Client
+	token    string
 }
 
-func (s Service) github() github {
+// github reads GitHub as gitEnv's token lets it; empty, unauthenticated.
+func (s Service) github(ctx context.Context, gitEnv string) (github, error) {
 	g := github{api: s.API, raw: s.Raw, c: s.Client}
+	if gitEnv != "" {
+		if s.Token == nil {
+			return g, proxy.Deny("this psps cannot read git env %s's token", gitEnv)
+		}
+		t, err := s.Token(ctx, gitEnv)
+		if err != nil {
+			return g, err
+		}
+		g.token = t
+	}
 	if g.api == "" {
 		g.api = githubAPI
 	}
@@ -207,7 +223,7 @@ func (s Service) github() github {
 	if g.c == nil {
 		g.c = &http.Client{Timeout: fetchTimeout}
 	}
-	return g
+	return g, nil
 }
 
 // errMissing is GitHub's 404 (or 422, a ref it cannot read): no such
@@ -233,6 +249,11 @@ func (g github) open(ctx context.Context, u string) (*http.Response, error) {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	}
+	if g.token != "" {
+		// Go drops it on a redirect to another host: the tarball's, to
+		// codeload, carries a token of its own in its address.
+		req.Header.Set("Authorization", "token "+g.token)
+	}
 	res, err := g.c.Do(req)
 	if err != nil {
 		return nil, proxy.Deny("GitHub could not be reached: %v", err)
@@ -251,7 +272,10 @@ func (g github) open(ctx context.Context, u string) (*http.Response, error) {
 			if n, err := strconv.ParseInt(res.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
 				when = "at " + time.Unix(n, 0).Local().Format("15:04")
 			}
-			return nil, proxy.Deny("GitHub's limit for unauthenticated requests from this Mac is used up; it comes back %s", when)
+			if g.token != "" {
+				return nil, proxy.Deny("GitHub's limit for the git env's token is used up; it comes back %s", when)
+			}
+			return nil, proxy.Deny("GitHub's limit for unauthenticated requests from this Mac is used up; it comes back %s (--git-env reads with a token instead)", when)
 		}
 	}
 	return nil, proxy.Deny("GitHub answered %s for %s", res.Status, strings.TrimPrefix(strings.TrimPrefix(u, g.api), g.raw))
@@ -269,8 +293,11 @@ func (g github) getJSON(ctx context.Context, p string, into any) error {
 	return nil
 }
 
-func missingRepo(repo string) error {
-	return proxy.Deny("github.com/%s does not exist or is private: psps fetches skills from public repositories only", repo)
+func (g github) missingRepo(repo string) error {
+	if g.token != "" {
+		return proxy.Deny("github.com/%s does not exist, or the git env's token does not open it", repo)
+	}
+	return proxy.Deny("github.com/%s does not exist or is private: for a private one, give --git-env NAME, a git env whose token opens it", repo)
 }
 
 func (g github) defaultBranch(ctx context.Context, repo string) (string, error) {
@@ -279,7 +306,7 @@ func (g github) defaultBranch(ctx context.Context, repo string) (string, error) 
 	}
 	if err := g.getJSON(ctx, "/repos/"+repo, &r); err != nil {
 		if errors.Is(err, errMissing) {
-			return "", missingRepo(repo)
+			return "", g.missingRepo(repo)
 		}
 		return "", err
 	}
@@ -473,7 +500,7 @@ func (g github) skills(ctx context.Context, r resolved, name string) ([]Found, e
 	}
 	if err := g.getJSON(ctx, "/repos/"+r.Repo+"/git/trees/"+tree+"?recursive=1", &t); err != nil {
 		if errors.Is(err, errMissing) {
-			return nil, missingRepo(r.Repo)
+			return nil, g.missingRepo(r.Repo)
 		}
 		return nil, err
 	}
@@ -639,7 +666,7 @@ func (g github) files(ctx context.Context, r resolved, p string) ([]File, error)
 	res, err := g.open(ctx, g.api+"/repos/"+r.Repo+"/tarball/"+r.commit)
 	if err != nil {
 		if errors.Is(err, errMissing) {
-			return nil, missingRepo(r.Repo)
+			return nil, g.missingRepo(r.Repo)
 		}
 		return nil, err
 	}
@@ -746,10 +773,13 @@ func (g github) compare(ctx context.Context, repo, from, to, p string) ([]Change
 	return out, nil
 }
 
-// fetch gets the skill called name from sp, checked, and where it came
-// from; nothing is kept yet.
-func (s Service) fetch(ctx context.Context, name string, sp Spec, ref string) (Skill, Origin, []string, error) {
-	g := s.github()
+// fetch gets the skill called name from sp, read with gitEnv's token when
+// it is given, checked, and where it came from; nothing is kept yet.
+func (s Service) fetch(ctx context.Context, name string, sp Spec, ref, gitEnv string) (Skill, Origin, []string, error) {
+	g, err := s.github(ctx, gitEnv)
+	if err != nil {
+		return Skill{}, Origin{}, nil, err
+	}
 	r, err := g.resolve(ctx, sp, ref)
 	if err != nil {
 		return Skill{}, Origin{}, nil, err
@@ -795,7 +825,7 @@ func (s Service) fetch(ctx context.Context, name string, sp Spec, ref string) (S
 	if err != nil {
 		return Skill{}, Origin{}, nil, err
 	}
-	o := Origin{Repo: r.Repo, Ref: r.Ref, Path: r.Path, Commit: r.commit, FetchedAt: time.Now().UTC().Truncate(time.Second)}
+	o := Origin{Repo: r.Repo, Ref: r.Ref, Path: r.Path, Commit: r.commit, FetchedAt: time.Now().UTC().Truncate(time.Second), GitEnv: gitEnv}
 	sk, err := FromFiles(strings.TrimSuffix(r.Repo+"/"+r.Path, "/")+" @ "+short(r.commit), name, files)
 	if err != nil {
 		return sk, o, nil, err

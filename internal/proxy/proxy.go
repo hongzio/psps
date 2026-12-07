@@ -597,6 +597,14 @@ type ChoiceLister interface {
 	Choices(ctx context.Context, field string, env map[string]any, secret map[string]string) ([]Choice, error)
 }
 
+// GitHubReader is a service that reads GitHub on the Mac as the operator
+// (skill: a private repository a skill is fetched from), with a git env's
+// token: the daemon hands it token, which looks one up by the env's name,
+// and uses the service WithGitHubToken answers in its place.
+type GitHubReader interface {
+	WithGitHubToken(token func(ctx context.Context, gitEnv string) (string, error)) Service
+}
+
 // SecretOptional is a service whose env can take its credential from
 // somewhere other than its secret (git's token command); an env that does
 // is not missing its secret.

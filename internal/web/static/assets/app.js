@@ -5829,7 +5829,8 @@ function statusChips(e) {
 }
 
 // ---- skill: its own form and card. A skill comes from a folder of the
-// Mac's or a public GitHub repository; one from GitHub says whether the
+// Mac's or a GitHub repository (a private one read with a git env's
+// token); one from GitHub says whether the
 // repository has moved on since, and is updated only when asked.
 
 const skillOrigin = (e) => e?.config?.origin || null
@@ -5879,6 +5880,7 @@ function skillConfig(e) {
   return kv([
     c.description ? ['description', c.description] : null,
     o ? ['from', h('a', { href: githubURL(o), target: '_blank', rel: 'noopener' }, mono(skillWhere(o)))] : null,
+    o?.git_env ? ['read with', [mono(o.git_env), h('span', { class: 'note' }, ' · the git env whose token reads it')]] : null,
     o ? ['ref', [mono(o.ref), h('span', { class: 'note' }, /^[0-9a-f]{7,40}$/i.test(o.ref) && o.commit.startsWith(o.ref.toLowerCase()) ? ' · a commit, so it stays put' : ' · followed')]] : null,
     o ? ['kept', [mono(shortSha(o.commit)), h('span', { class: 'note' }, ` · ${plural(c.files || 0, 'file')} · fetched ${new Date(o.fetched_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`)]] : null,
     !o && c.source ? ['source', [mono(c.source), h('span', { class: 'note' }, ' · a folder on the Mac; Edit copies it in again')]] : null,
@@ -5935,6 +5937,14 @@ function skillForm(s, e) {
   name?.addEventListener('input', () => { named = !!name.value.trim() })
   const repo = h('input', { id: 'skill-repo', class: 'mono', value: back ? back.repo : o ? skillWhere(o) : '', placeholder: 'owner/repo, or a github.com address', autocomplete: 'off', spellcheck: 'false' })
   const ref = h('input', { id: 'skill-ref', class: 'mono', value: back ? back.ref : o ? o.ref : '', placeholder: 'the default branch', autocomplete: 'off', spellcheck: 'false' })
+  // A private repository is read with a git env's token; none, it is read
+  // as a public one.
+  const gitEnvs = S.envs.filter((x) => x.service === 'git').map((x) => x.name)
+  const wasGitEnv = o?.git_env || ''
+  const startGitEnv = back ? back.gitEnv : wasGitEnv
+  const gitEnv = h('select', { id: 'skill-git-env' },
+    h('option', { value: '' }, 'none: a public repository'),
+    ...[...new Set([...gitEnvs, startGitEnv].filter(Boolean))].map((n) => h('option', { value: n, selected: n === startGitEnv }, n)))
   const dir = h('input', { id: 'skill-path', class: 'mono', value: e?.config?.source || '', placeholder: '/Users/you/skills/pdf', autocomplete: 'off', spellcheck: 'false' })
   const many = !e
   const list = h('div', { class: 'skill-found', role: many ? 'group' : 'radiogroup', 'aria-label': 'Skills in the repository' })
@@ -5981,6 +5991,7 @@ function skillForm(s, e) {
     pending = setTimeout(async () => {
       const set = { github: repo.value.trim() }
       if (ref.value.trim()) set.ref = ref.value.trim()
+      if (gitEnv.value) set.git_env = gitEnv.value
       const key = JSON.stringify(set)
       if (!set.github || key === asked) return
       asked = key
@@ -6008,6 +6019,7 @@ function skillForm(s, e) {
   }
   repo.addEventListener('input', lookup)
   ref.addEventListener('input', lookup)
+  gitEnv.addEventListener('change', lookup)
   const seg = (id, label) => h('button', { type: 'button', role: 'radio', class: 'btn opt' + (from === id ? ' on' : ''), 'aria-checked': from === id ? 'true' : 'false', onclick: () => { from = id; draw() } }, label)
   const body = h('div', { class: 'skill-from' })
   const draw = () => {
@@ -6018,9 +6030,11 @@ function skillForm(s, e) {
       ...(from === 'github'
         ? [h('div', { class: 'field-row' },
           h('div', { class: 'field grow' }, h('label', { for: 'skill-repo' }, 'repository'), repo,
-            h('span', { class: 'hint' }, 'A public repository: owner/repo, owner/repo/PATH (a skill’s folder, or one with skills under it), or an address ending in /tree/REF/PATH')),
+            h('span', { class: 'hint' }, 'owner/repo, owner/repo/PATH (a skill’s folder, or one with skills under it), or an address ending in /tree/REF/PATH')),
           h('div', { class: 'field' }, h('label', { for: 'skill-ref' }, 'ref'), ref,
-            h('span', { class: 'hint' }, 'a branch is followed; a tag or commit stays put'))),
+            h('span', { class: 'hint' }, 'a branch is followed; a tag or commit stays put')),
+          h('div', { class: 'field' }, h('label', { for: 'skill-git-env' }, 'git env'), gitEnv,
+            h('span', { class: 'hint' }, 'for a private repository: whose token reads it, on the Mac'))),
         h('div', { class: 'field' }, h('label', null, many ? 'skills' : 'skill'), list, listHint)]
         : [h('div', { class: 'field' }, h('label', { for: 'skill-path' }, 'path'), dir,
           h('span', { class: 'hint' }, 'the skill’s folder, SKILL.md at its top, to copy in'))]))
@@ -6047,6 +6061,7 @@ function skillForm(s, e) {
       save.textContent = `Fetching ${i + 1} of ${todo.length}…`
       const set = { github: c.value }
       if (rf) set.ref = rf
+      if (gitEnv.value) set.git_env = gitEnv.value
       try {
         const v = await api('POST', envPath(s.name, c.name), { set, clear: [] })
         done.push(c.name)
@@ -6059,7 +6074,7 @@ function skillForm(s, e) {
     if (done.length || warns.length) toast([done.length ? `${s.name}: ${done.join(', ')} saved` : '', ...warns].filter(Boolean).join(' — '))
     if (failed.size) {
       S.skillRetry = {
-        key: S.openForm, repo: repo.value, ref: ref.value, asked, hint: listHint.textContent, choices,
+        key: S.openForm, repo: repo.value, ref: ref.value, gitEnv: gitEnv.value, asked, hint: listHint.textContent, choices,
         picked: [...failed.keys()], failed: [...failed],
         err: `${failed.size} of ${todo.length} not saved: why is under each. Save tries them again.`,
       }
@@ -6087,10 +6102,15 @@ function skillForm(s, e) {
       if (!sameRepo) {
         set.github = picked.length ? picked[0].value : r
         if (ref.value.trim()) set.ref = ref.value.trim()
-      } else if (!sameRef && ref.value.trim()) set.ref = ref.value.trim()
+        if (gitEnv.value) set.git_env = gitEnv.value
+      } else {
+        if (!sameRef && ref.value.trim()) set.ref = ref.value.trim()
+        // Another git env reads it again with that one's token.
+        if (gitEnv.value !== wasGitEnv) set.git_env = gitEnv.value || '-'
+      }
     }
     save.disabled = true
-    save.textContent = set.github || set.ref ? 'Fetching…' : 'Saving…'
+    save.textContent = set.github || set.ref || set.git_env ? 'Fetching…' : 'Saving…'
     try {
       const v = await api(e ? 'PATCH' : 'POST', envPath(s.name, n), { set, clear: [] })
       S.openForm = null

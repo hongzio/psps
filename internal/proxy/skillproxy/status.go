@@ -60,8 +60,10 @@ func forget(dir string) {
 // look asks GitHub about the skill called name, now, and keeps the answer.
 func (s Service) look(ctx context.Context, name string, o Origin) state {
 	st := state{At: time.Now(), Commit: o.Commit, ChangedHere: s.changedHere(name, o)}
-	if !o.Pinned() {
-		g := s.github()
+	g, err := s.github(ctx, o.GitEnv)
+	if err != nil {
+		st.Unreachable = err.Error()
+	} else if !o.Pinned() {
 		sha, top, err := g.commit(ctx, o.Repo, o.Ref)
 		var tree string
 		if err == nil {
@@ -248,7 +250,10 @@ func (s Service) Choices(ctx context.Context, field string, env map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	g := s.github()
+	g, err := s.github(ctx, strings.TrimSpace(proxy.StringOr(env, "git_env", "")))
+	if err != nil {
+		return nil, err
+	}
 	r, err := g.resolve(ctx, sp, strings.TrimSpace(proxy.StringOr(env, "ref", "")))
 	if err != nil {
 		return nil, err

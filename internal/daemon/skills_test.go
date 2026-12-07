@@ -12,6 +12,7 @@ import (
 	"github.com/hongzio/psps/internal/creds"
 	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/proxy"
+	"github.com/hongzio/psps/internal/proxy/gitproxy"
 	"github.com/hongzio/psps/internal/proxy/skillproxy"
 	"github.com/hongzio/psps/internal/shimproto"
 )
@@ -102,5 +103,32 @@ func TestASkillIsKeptOnTheMacAndWrittenWhereTheCLIsLook(t *testing.T) {
 	req, _ = e.fc.lastSync()
 	if slices.ContainsFunc(req.Files, func(f shimproto.SyncFile) bool { return strings.Contains(f.Path, "psps-skill-") }) || !slices.Equal(req.Prune, append([]string{"/home/agent/.claude/skills/psps-skill-", "/home/agent/.codex/skills/psps-skill-"}, proxy.GeroSkills...)) {
 		t.Fatalf("after removal: prune %v", req.Prune)
+	}
+}
+
+// A skill from a private repository reads it with a git env's token: the
+// daemon hands the skill service a lookup of git envs and their secrets.
+func TestASkillServiceIsGivenGitEnvsTokens(t *testing.T) {
+	e := newTestEnv(t)
+	m, stop := e.daemon()
+	t.Cleanup(stop)
+	m.SetProxies(proxy.NewRegistry(gitproxy.Service{}, skillproxy.Service{Dir: t.TempDir(), Protected: []string{}}), creds.TestStore(filepath.Join(t.TempDir(), "credentials")))
+	ctx := context.Background()
+	if _, err := m.PutEnv(ctx, "git", "mine", proxy.Patch{Set: map[string]any{"repos": []any{"acme/skills"}}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetSecret("git", "mine", map[string]string{"token": "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := m.registry().Get(skillproxy.Name)
+	token := svc.(skillproxy.Service).Token
+	if token == nil {
+		t.Fatal("no token lookup")
+	}
+	if got, err := token(ctx, "mine"); err != nil || got != "secret" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := token(ctx, "nobody"); err == nil || !strings.Contains(err.Error(), "no git env nobody") {
+		t.Fatalf("%v", err)
 	}
 }

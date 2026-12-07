@@ -24,6 +24,7 @@ import (
 	"github.com/hongzio/psps/internal/proxy/awsproxy"
 	"github.com/hongzio/psps/internal/proxy/controlproxy"
 	"github.com/hongzio/psps/internal/proxy/cronproxy"
+	"github.com/hongzio/psps/internal/proxy/gitproxy"
 	"github.com/hongzio/psps/internal/proxy/jobproxy"
 	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
@@ -58,8 +59,27 @@ type tunnelState struct {
 // Proxies configures the manager's credential proxies. Without it the
 // manager runs none.
 func (m *Manager) SetProxies(reg *proxy.Registry, c *creds.Store) {
-	m.services, m.creds = reg, c
+	svcs := slices.Clone(reg.All())
+	for i, svc := range svcs {
+		if r, ok := svc.(proxy.GitHubReader); ok {
+			svcs[i] = r.WithGitHubToken(m.gitToken)
+		}
+	}
+	m.services, m.creds = proxy.NewRegistry(svcs...), c
 	defer m.reforward()
+}
+
+// gitToken is the token of the git env called name, for a service that
+// reads GitHub as the operator.
+func (m *Manager) gitToken(_ context.Context, name string) (string, error) {
+	e, err := m.store.Env("git", name)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", proxy.Deny("there is no git env %s (psps env ls git)", name)
+	}
+	if err != nil {
+		return "", err
+	}
+	return gitproxy.Credential(m.creds, name, e.Config)
 }
 
 func (m *Manager) registry() *proxy.Registry {

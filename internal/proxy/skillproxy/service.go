@@ -45,28 +45,38 @@ const prefix = "psps-skill-"
 
 // Service is skill. Dir is where the skills are kept and Protected what a
 // skill is never copied from; empty, they are psps's own. API, Raw and
-// Client are GitHub's, for tests; empty, the real ones.
+// Client are GitHub's, for tests; empty, the real ones. Token is a git
+// env's token, for a private repository; the daemon gives it.
 type Service struct {
 	Dir       string
 	Protected []string
 	API, Raw  string
 	Client    *http.Client
+	Token     func(ctx context.Context, gitEnv string) (string, error)
+}
+
+// WithGitHubToken: a private repository is read with a git env's token.
+func (s Service) WithGitHubToken(token func(context.Context, string) (string, error)) proxy.Service {
+	s.Token = token
+	return s
 }
 
 func (Service) Name() string { return Name }
 func (Service) Ports() []int { return nil }
 func (Service) Summary() string {
-	return "a skill of your own (a folder with SKILL.md, on the Mac or in a public GitHub repository), checked and kept in ~/.config/psps/skills, for Claude Code and Codex in the isolation"
+	return "a skill of your own (a folder with SKILL.md, on the Mac or in a GitHub repository), checked and kept in ~/.config/psps/skills, for Claude Code and Codex in the isolation"
 }
 
 func (Service) Fields() []proxy.Field {
 	return []proxy.Field{
 		{Key: "path", Kind: proxy.String, Flag: "path", Metavar: "DIR", Path: true,
 			Help: "the skill's folder, SKILL.md at its top, to copy in (replacing what is kept); left out, the one already in ~/.config/psps/skills/NAME is checked"},
-		{Key: "github", Kind: proxy.String, Flag: "github", Metavar: "OWNER/REPO[/PATH]", Lookup: true, LookupWith: []string{"ref"},
-			Help: "instead of --path: a public GitHub repository to fetch the skill from, as owner/repo (the skill called NAME in it), owner/repo/PATH (its folder, or one with skills under it, the one called NAME) or a github.com address"},
+		{Key: "github", Kind: proxy.String, Flag: "github", Metavar: "OWNER/REPO[/PATH]", Lookup: true, LookupWith: []string{"ref", "git_env"},
+			Help: "instead of --path: a GitHub repository (public, or private with --git-env) to fetch the skill from, as owner/repo (the skill called NAME in it), owner/repo/PATH (its folder, or one with skills under it, the one called NAME) or a github.com address"},
 		{Key: "ref", Kind: proxy.String, Flag: "ref", Metavar: "REF",
 			Help: "with --github: the branch, tag or commit (default: the repository's default branch); on a skill from GitHub, follow REF instead and fetch it now"},
+		{Key: "git_env", Kind: proxy.String, Flag: "git-env", Metavar: "NAME",
+			Help: "with --github, --update or --ref: a git env whose token reads the repository, for a private one (the token stays on the Mac); - reads it unauthenticated again"},
 		{Key: "update", Kind: proxy.Bool, Flag: "update",
 			Help: "on a skill from GitHub: fetch what its ref has now, checked, in place of what is kept"},
 		{Key: "force", Kind: proxy.Bool, Flag: "force",
@@ -104,7 +114,11 @@ func (s Service) Normalize(name string, env map[string]any) ([]string, error) {
 	gh := strings.TrimSpace(proxy.StringOr(env, "github", ""))
 	ref := strings.TrimSpace(proxy.StringOr(env, "ref", ""))
 	update, force := proxy.BoolOr(env, "update", false), proxy.BoolOr(env, "force", false)
-	for _, k := range []string{"path", "github", "ref", "update", "force"} {
+	gitEnv, setGitEnv := env["git_env"].(string)
+	if gitEnv = strings.TrimSpace(gitEnv); gitEnv == "-" {
+		gitEnv = ""
+	}
+	for _, k := range []string{"path", "github", "ref", "update", "force", "git_env"} {
 		delete(env, k)
 	}
 	origin, fromGitHub := originOf(env)
@@ -119,8 +133,8 @@ func (s Service) Normalize(name string, env map[string]any) ([]string, error) {
 	case src != "" && gh != "":
 		return nil, proxy.Deny("give --path or --github, not both: they are two places the skill could come from")
 	case src != "":
-		if ref != "" || update {
-			return nil, proxy.Deny("--ref and --update are for a skill from GitHub; --path copies the folder as it is now")
+		if ref != "" || update || setGitEnv {
+			return nil, proxy.Deny("--ref, --update and --git-env are for a skill from GitHub; --path copies the folder as it is now")
 		}
 		if sk, err = s.Import(src, name); err != nil {
 			return nil, err
@@ -133,7 +147,7 @@ func (s Service) Normalize(name string, env map[string]any) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if sk, origin, warnings, err = s.fetch(ctx, name, sp, ref); err != nil {
+		if sk, origin, warnings, err = s.fetch(ctx, name, sp, ref, gitEnv); err != nil {
 			return nil, err
 		}
 		if err := s.install(sk, name); err != nil {
@@ -141,7 +155,7 @@ func (s Service) Normalize(name string, env map[string]any) ([]string, error) {
 		}
 		env["origin"] = origin.env()
 		delete(env, "source")
-	case update || ref != "":
+	case update || ref != "" || setGitEnv:
 		if !fromGitHub {
 			return nil, proxy.Deny("%s was not fetched from GitHub, so there is nothing to update it from: give --github OWNER/REPO, or --path to copy a folder in again", name)
 		}
@@ -149,7 +163,10 @@ func (s Service) Normalize(name string, env map[string]any) ([]string, error) {
 			return nil, proxy.Deny("%s was changed in %s since it was fetched; updating replaces that change: give --force to replace it", name, filepath.Join(s.dir(), name))
 		}
 		sp := Spec{Repo: origin.Repo, Ref: origin.Ref, Path: origin.Path, Exact: true, only: true}
-		if sk, origin, warnings, err = s.fetch(ctx, name, sp, ref); err != nil {
+		if !setGitEnv {
+			gitEnv = origin.GitEnv
+		}
+		if sk, origin, warnings, err = s.fetch(ctx, name, sp, ref, gitEnv); err != nil {
 			return nil, fmt.Errorf("%s was left as it was: %w", name, err)
 		}
 		if err := s.install(sk, name); err != nil {
