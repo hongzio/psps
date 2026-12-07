@@ -476,3 +476,84 @@ func TestAFolderWithNoSkillOfItsOwnIsSearched(t *testing.T) {
 		t.Fatalf("an update took a skill under its folder: %v %v", env, err)
 	}
 }
+
+func TestWhatBecameOfASkillUpstreamIsToldApart(t *testing.T) {
+	gh, s := newFakeGitHub(t)
+	gh.push("main", map[string]fakeFile{
+		"skills/pdf/SKILL.md":  skillMD("pdf", "Read PDFs."),
+		"skills/docx/SKILL.md": skillMD("docx", "Word files."),
+		"skills/xlsx/SKILL.md": skillMD("xlsx", "Spreadsheets."),
+		"skills/pptx/SKILL.md": skillMD("pptx", "Slides."),
+		"skills/odt/SKILL.md":  skillMD("odt", "Open documents."),
+	})
+	ctx := context.Background()
+	envs := map[string]map[string]any{}
+	for _, n := range []string{"pdf", "docx", "xlsx", "pptx", "odt"} {
+		envs[n] = map[string]any{"github": "acme/skills"}
+		if _, err := s.Normalize(n, envs[n]); err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	v2 := gh.push("main", map[string]fakeFile{
+		"tools/pdf/SKILL.md":   skillMD("pdf", "Read PDFs, moved."),          // its folder moved
+		"skills/docx/SKILL.md": skillMD("word", "Word files, renamed."),      // its name changed
+		"skills/pptx/NOTES.md": {body: "SKILL.md is gone, the folder not\n"}, // no longer a skill
+		"skills/odt/SKILL.md":  skillMD("odt", "Open documents, better."),    // only its content changed
+		// xlsx is gone altogether.
+	})
+	look := func(n string) (string, *proxy.EnvStatus) {
+		cfg, _ := json.Marshal(envs[n])
+		out, err := s.Check(ctx, n, cfg, nil)
+		if err != nil {
+			t.Fatal(n, err)
+		}
+		return out, s.Status(n, cfg)
+	}
+	for _, c := range []struct{ name, says, chip, action string }{
+		{"pdf", "moved from skills/pdf to tools/pdf", "update available", "update"},
+		{"docx", "renamed upstream: at " + v2[:7] + " its SKILL.md is named word", "renamed upstream", ""},
+		{"xlsx", "removed upstream: at " + v2[:7] + " it has no folder skills/xlsx, nor a skill named xlsx", "removed upstream", ""},
+		{"pptx", "no longer a skill: at " + v2[:7] + ", skills/pptx has no SKILL.md", "no longer a skill", ""},
+		{"odt", "update available: ", "update available", "update"},
+	} {
+		out, st := look(c.name)
+		if !strings.Contains(out, c.says) {
+			t.Errorf("%s: check says %q, not %q", c.name, out, c.says)
+		}
+		if st == nil || len(st.Chips) != 1 || st.Chips[0].Text != c.chip || st.Action != c.action {
+			t.Errorf("%s: status %+v, not %s/%q", c.name, st, c.chip, c.action)
+		}
+	}
+	if out, _ := look("docx"); !strings.Contains(out, "psps env add skill word --github acme/skills/skills/docx@main") {
+		t.Errorf("a rename does not say how to take it: %s", out)
+	}
+
+	update := func(n string) ([]string, error) {
+		envs[n]["update"] = true
+		return s.Normalize(n, envs[n])
+	}
+	// The move is followed when the update is taken.
+	w, err := update("pdf")
+	if o, _ := originOf(envs["pdf"]); err != nil || o.Path != "tools/pdf" || o.Commit != v2 || envs["pdf"]["description"] != "Read PDFs, moved." {
+		t.Fatalf("%v %v", envs["pdf"], err)
+	}
+	if !strings.Contains(strings.Join(w, " "), "pdf moved in acme/skills: skills/pdf → tools/pdf") {
+		t.Errorf("the move was not said: %q", w)
+	}
+	if out, st := look("pdf"); !strings.Contains(out, "up to date") || st.Chips[0].Text != "up to date" {
+		t.Errorf("after the move: %s", out)
+	}
+	// The rest are refused and left as they were.
+	for n, want := range map[string]string{
+		"docx": `its name is "word", but it is added as "docx"`,
+		"xlsx": "nor a skill named xlsx anywhere: it was removed upstream",
+		"pptx": "no SKILL.md",
+	} {
+		if _, err := update(n); err == nil || !strings.Contains(err.Error(), n+" was left as it was") || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", n, err)
+		}
+		if _, err := os.Stat(filepath.Join(s.Dir, n, "SKILL.md")); err != nil {
+			t.Errorf("%s's kept copy went: %v", n, err)
+		}
+	}
+}

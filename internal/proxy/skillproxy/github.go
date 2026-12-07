@@ -308,6 +308,18 @@ func (g github) commit(ctx context.Context, repo, ref string) (sha, tree string,
 	return r.SHA, r.Commit.Tree.SHA, nil
 }
 
+// errNoFolder is a folder not there at a commit: tree's refusal says so,
+// and errors.Is tells it from the rest.
+var errNoFolder = errors.New("no such folder")
+
+type noFolder struct{ *proxy.Denied }
+
+func (e noFolder) Unwrap() []error { return []error{e.Denied, errNoFolder} }
+
+func folderGone(repo, p, sha string) error {
+	return noFolder{proxy.Deny("%s has no folder %s at %s", repo, p, short(sha))}
+}
+
 // tree is the git tree of p at commit sha, whose top tree is top.
 func (g github) tree(ctx context.Context, repo, sha, top, p string) (string, error) {
 	if p == "" {
@@ -322,7 +334,7 @@ func (g github) tree(ctx context.Context, repo, sha, top, p string) (string, err
 	}
 	if err := g.getJSON(ctx, "/repos/"+repo+"/contents/"+escPath(parent)+"?ref="+sha, &entries); err != nil {
 		if errors.Is(err, errMissing) {
-			return "", proxy.Deny("%s has no folder %s at %s", repo, p, short(sha))
+			return "", folderGone(repo, p, sha)
 		}
 		return "", err
 	}
@@ -331,7 +343,7 @@ func (g github) tree(ctx context.Context, repo, sha, top, p string) (string, err
 			return e.SHA, nil
 		}
 	}
-	return "", proxy.Deny("%s has no folder %s at %s", repo, p, short(sha))
+	return "", folderGone(repo, p, sha)
 }
 
 func short(sha string) string {
@@ -539,29 +551,52 @@ func (g github) own(ctx context.Context, r resolved) *Found {
 // frontmatter fills in c's name and description from its SKILL.md; one
 // that cannot be read leaves them empty.
 func (g github) frontmatter(ctx context.Context, r resolved, c *Found) {
-	res, err := g.open(ctx, g.raw+"/"+r.Repo+"/"+r.commit+"/"+escPath(path.Join(c.Path, "SKILL.md")))
+	c.Name, c.Description, _ = g.front(ctx, r.Repo, r.commit, c.Path)
+}
+
+// front is the name and description the SKILL.md in p gives at commit:
+// errMissing when it has none, both empty when it cannot be read as one.
+func (g github) front(ctx context.Context, repo, commit, p string) (name, desc string, err error) {
+	res, err := g.open(ctx, g.raw+"/"+repo+"/"+commit+"/"+escPath(path.Join(p, "SKILL.md")))
 	if err != nil {
-		return
+		return "", "", err
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	src := strings.ReplaceAll(string(b), "\r\n", "\n")
 	rest, ok := strings.CutPrefix(src, "---\n")
 	if !ok {
-		return
+		return "", "", nil
 	}
-	front, _, ok := strings.Cut(rest, "\n---")
+	fm, _, ok := strings.Cut(rest, "\n---")
 	if !ok {
-		return
+		return "", "", nil
 	}
 	var f struct {
 		Name        string `yaml:"name"`
 		Description string `yaml:"description"`
 	}
-	if yaml.Unmarshal([]byte(front), &f) != nil {
-		return
+	if yaml.Unmarshal([]byte(fm), &f) != nil {
+		return "", "", nil
 	}
-	c.Name, c.Description = strings.TrimSpace(f.Name), strings.Join(strings.Fields(f.Description), " ")
+	return strings.TrimSpace(f.Name), strings.Join(strings.Fields(f.Description), " "), nil
+}
+
+// moved is the folder the skill called name is in at r's commit, its own
+// gone: the whole repository searched, as when a skill is added by name.
+// Empty, no skill is called name there.
+func (g github) moved(ctx context.Context, r resolved, name string) (string, error) {
+	r.Path, r.Exact = "", false
+	found, err := g.skills(ctx, r, name)
+	if err != nil {
+		return "", err
+	}
+	for _, f := range found {
+		if f.Name == name {
+			return f.Path, nil
+		}
+	}
+	return "", nil
 }
 
 // pick is the skill called name among found, or why there is none.
@@ -719,8 +754,29 @@ func (s Service) fetch(ctx context.Context, name string, sp Spec, ref string) (S
 	if err != nil {
 		return Skill{}, Origin{}, nil, err
 	}
-	var warnings []string
-	if !r.only && g.own(ctx, r) == nil {
+	var (
+		warnings []string
+		tree     string
+	)
+	switch {
+	case r.only:
+		// An update reads the skill's folder alone; one gone is followed
+		// to where its name is now, as a check said it moved.
+		tree, err = g.tree(ctx, r.Repo, r.commit, r.top, r.Path)
+		if errors.Is(err, errNoFolder) {
+			p, err := g.moved(ctx, r, name)
+			if err != nil {
+				return Skill{}, Origin{}, nil, err
+			}
+			if p == "" {
+				return Skill{}, Origin{}, nil, proxy.Deny("%s @ %s has no folder %s at %s, nor a skill named %s anywhere: it was removed upstream", r.Repo, r.Ref, r.Path, short(r.commit), name)
+			}
+			warnings = append(warnings, fmt.Sprintf("%s moved in %s: %s → %s", name, r.Repo, orTop(r.Path), orTop(p)))
+			r.Path = p
+		} else if err != nil {
+			return Skill{}, Origin{}, nil, err
+		}
+	case g.own(ctx, r) == nil:
 		found, err := g.skills(ctx, r, name)
 		if err != nil {
 			return Skill{}, Origin{}, nil, err
@@ -744,8 +800,10 @@ func (s Service) fetch(ctx context.Context, name string, sp Spec, ref string) (S
 	if err != nil {
 		return sk, o, nil, err
 	}
-	if o.Tree, err = g.tree(ctx, r.Repo, r.commit, r.top, r.Path); err != nil {
-		return sk, o, nil, err
+	if o.Tree = tree; tree == "" {
+		if o.Tree, err = g.tree(ctx, r.Repo, r.commit, r.top, r.Path); err != nil {
+			return sk, o, nil, err
+		}
 	}
 	o.Digest = digest(sk.Files)
 	return sk, o, append(warnings, sk.Warnings...), nil

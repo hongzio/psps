@@ -1783,6 +1783,17 @@ edited on the Mac since it was fetched is not replaced without `--force`.
 A ref that is a commit is pinned: there is nothing to follow. `--path`
 copies a folder in again and forgets the GitHub source.
 
+What became of the skill upstream is told apart, and an update that could
+not be taken is not offered. Its folder gone, the repository is searched for
+its name: found elsewhere, the update is offered as a move (`moved
+skills/pdf → tools/pdf`), and `--update` follows it; found nowhere, it is
+**removed upstream**. Its folder there, its SKILL.md is read at the new
+commit: one naming another skill is **renamed upstream** (a skill cannot be
+renamed, so add it under the new name, expose it where the old one is, and
+remove the old), and a folder with none is **no longer a skill**. In each of
+those the kept copy stays in use until you remove it. A skill added since to
+the repository is not announced: add it from the list.
+
 psps keeps its own copy in `~/.config/psps/skills/NAME`; the folder it came
 from can move or change without touching what agents have. Both CLIs drop a
 skill they cannot read without telling the agent, so a skill is checked as it

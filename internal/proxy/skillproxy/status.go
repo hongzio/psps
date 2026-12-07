@@ -3,6 +3,7 @@ package skillproxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,15 @@ type state struct {
 	// there; Files what differs.
 	Latest string
 	Files  []Changed
+	// Moved is the folder it is in at Latest, its own gone; Gone, no
+	// skill there has its name.
+	Moved string
+	Gone  bool
+	// Renamed is the name its SKILL.md gives at Latest, when another;
+	// NoSkill, it has no SKILL.md whose name can be read. Either way
+	// the update cannot be taken, so none is offered.
+	Renamed string
+	NoSkill bool
 	// Unreachable is why the repository could not be asked.
 	Unreachable string
 }
@@ -58,11 +68,32 @@ func (s Service) look(ctx context.Context, name string, o Origin) state {
 			tree, err = g.tree(ctx, o.Repo, sha, top, o.Path)
 		}
 		switch {
+		case errors.Is(err, errNoFolder):
+			// Its folder is gone: moved, if its name is elsewhere now.
+			r := resolved{Spec: Spec{Repo: o.Repo, Ref: o.Ref}, commit: sha, top: top}
+			p, err := g.moved(ctx, r, name)
+			switch {
+			case err != nil:
+				st.Unreachable = unreachable(o, err)
+			case p == "":
+				st.Latest, st.Gone = sha, true
+			default:
+				st.Latest, st.Moved = sha, p
+			}
 		case err != nil:
 			st.Unreachable = unreachable(o, err)
 		case tree != o.Tree:
 			st.Latest = sha
 			st.Files, _ = g.compare(ctx, o.Repo, o.Commit, sha, o.Path)
+			// What its SKILL.md says there, read as raw text (no API
+			// call): an update by another name, or of no skill, fails.
+			n, _, err := g.front(ctx, o.Repo, sha, o.Path)
+			switch {
+			case errors.Is(err, errMissing), err == nil && n == "":
+				st.NoSkill = true
+			case err == nil && n != name:
+				st.Renamed = n
+			}
 		}
 	}
 	looks.Lock()
@@ -109,10 +140,10 @@ func (s Service) Status(name string, cfg json.RawMessage) *proxy.EnvStatus {
 	if !have || st.Commit != o.Commit {
 		return &proxy.EnvStatus{}
 	}
-	return st.status(o)
+	return st.status(name, o)
 }
 
-func (st state) status(o Origin) *proxy.EnvStatus {
+func (st state) status(name string, o Origin) *proxy.EnvStatus {
 	out := &proxy.EnvStatus{CheckedAt: st.At.UTC().Truncate(time.Second)}
 	if st.ChangedHere {
 		out.Chips = append(out.Chips, proxy.StatusChip{Text: "changed on the Mac", Kind: "warn"})
@@ -121,6 +152,19 @@ func (st state) status(o Origin) *proxy.EnvStatus {
 	case st.Unreachable != "":
 		out.Chips = append(out.Chips, proxy.StatusChip{Text: "source unreachable", Kind: "error"})
 		out.Detail = st.Unreachable
+	case st.Gone:
+		out.Chips = append(out.Chips, proxy.StatusChip{Text: "removed upstream", Kind: "error"})
+		out.Detail = fmt.Sprintf("%s @ %s has no folder %s at %s, nor a skill named %s: the kept copy stays in use", o.Repo, o.Ref, o.Path, short(st.Latest), name)
+	case st.Renamed != "":
+		out.Chips = append(out.Chips, proxy.StatusChip{Text: "renamed upstream", Kind: "warn"})
+		out.Detail = fmt.Sprintf("at %s its SKILL.md is named %s: add it as %s and remove %s; the kept copy stays in use", short(st.Latest), st.Renamed, st.Renamed, name)
+	case st.NoSkill:
+		out.Chips = append(out.Chips, proxy.StatusChip{Text: "no longer a skill", Kind: "warn"})
+		out.Detail = fmt.Sprintf("at %s, %s has no SKILL.md with a name: the kept copy stays in use", short(st.Latest), orTop(o.Path))
+	case st.Moved != "":
+		out.Chips = append(out.Chips, proxy.StatusChip{Text: "update available", Kind: "warn"})
+		out.Action = "update"
+		out.Detail = fmt.Sprintf("%s → %s, moved %s → %s", short(o.Commit), short(st.Latest), orTop(o.Path), orTop(st.Moved))
 	case st.Latest != "":
 		out.Chips = append(out.Chips, proxy.StatusChip{Text: "update available", Kind: "warn"})
 		out.Action = "update"
@@ -147,6 +191,19 @@ func (st state) report(name string, o Origin) string {
 	switch {
 	case st.Unreachable != "":
 		fmt.Fprintf(&b, "\nsource unreachable: %s; the kept copy stays in use", st.Unreachable)
+	case st.Gone:
+		fmt.Fprintf(&b, "\nremoved upstream: at %s it has no folder %s, nor a skill named %s anywhere; the kept copy stays in use", short(st.Latest), o.Path, name)
+		fmt.Fprintf(&b, "\nremove it with: psps env rm skill %s", name)
+	case st.Renamed != "":
+		fmt.Fprintf(&b, "\nrenamed upstream: at %s its SKILL.md is named %s, so it cannot be updated as %s; the kept copy stays in use", short(st.Latest), st.Renamed, name)
+		fmt.Fprintf(&b, "\ntake it under the new name: psps env add skill %s --github %s@%s, expose it where %s is, then psps env rm skill %s", st.Renamed, strings.TrimSuffix(o.Repo+"/"+o.Path, "/"), o.Ref, name, name)
+	case st.NoSkill:
+		fmt.Fprintf(&b, "\nno longer a skill: at %s, %s has no SKILL.md whose name can be read; the kept copy stays in use", short(st.Latest), orTop(o.Path))
+		fmt.Fprintf(&b, "\nhttps://github.com/%s/compare/%s...%s", o.Repo, short(o.Commit), short(st.Latest))
+	case st.Moved != "":
+		fmt.Fprintf(&b, "\nupdate available: %s → %s, moved from %s to %s", short(o.Commit), short(st.Latest), orTop(o.Path), orTop(st.Moved))
+		fmt.Fprintf(&b, "\nhttps://github.com/%s/compare/%s...%s", o.Repo, short(o.Commit), short(st.Latest))
+		fmt.Fprintf(&b, "\ntake it with: psps env edit skill %s --update", name)
 	case st.Latest != "":
 		fmt.Fprintf(&b, "\nupdate available: %s → %s, %s in %s", short(o.Commit), short(st.Latest), files(len(st.Files)), orTop(o.Path))
 		for _, f := range st.Files {

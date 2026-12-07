@@ -5883,7 +5883,7 @@ function skillConfig(e) {
     o ? ['kept', [mono(shortSha(o.commit)), h('span', { class: 'note' }, ` · ${plural(c.files || 0, 'file')} · fetched ${new Date(o.fetched_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`)]] : null,
     !o && c.source ? ['source', [mono(c.source), h('span', { class: 'note' }, ' · a folder on the Mac; Edit copies it in again')]] : null,
     !o ? ['files', String(c.files ?? '?')] : null,
-    e.status?.detail ? [e.status.action === 'update' ? 'update' : 'source', e.status.detail] : null,
+    e.status?.detail ? [e.status.action === 'update' ? 'update' : 'upstream', e.status.detail] : null,
   ])
 }
 
