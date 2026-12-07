@@ -20,6 +20,12 @@ type API struct {
 	// Account is whether the example names an account (CANO).
 	Account bool
 	Title   string
+	// Example is the official example that calls it (market/function
+	// under examples_llm), and Params the parameters it sends: a GET's
+	// query, a POST's JSON body. Both are for people and agents to read;
+	// nothing decides on them.
+	Example string
+	Params  []string
 }
 
 // Families are what an env opens: quotes and the market's other public

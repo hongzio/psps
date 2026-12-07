@@ -532,10 +532,32 @@ func TestWorkspace(t *testing.T) {
 			t.Errorf("missing %s in\n%s", want, env)
 		}
 	}
-	if len(ws.Files) != 2 {
+	if len(ws.Files) != 4 {
 		t.Fatalf("%d files", len(ws.Files))
 	}
 	skill := ws.Files[0].Content
+	var apis []string
+	for _, f := range ws.Files {
+		if strings.HasSuffix(f.Path, "/psps-kis/apis.md") {
+			apis = append(apis, f.Content)
+		}
+	}
+	if len(apis) != 2 || apis[0] != apis[1] {
+		t.Fatalf("apis.md beside each SKILL.md: %d", len(apis))
+	}
+	for _, a := range table {
+		if !strings.Contains(apis[0], "- "+a.Method+" "+a.Path+" — ") {
+			t.Errorf("apis.md lacks %s", a.Path)
+		}
+	}
+	if !strings.Contains(apis[0], "### order — 주문·정정·취소·예약\n\n- POST /uapi/domestic-bond/v1/trading/buy") ||
+		!strings.Contains(apis[0], "- POST /uapi/domestic-bond/v1/trading/order-rvsecncl — 주문/계좌: 장내채권 정정취소주문\n  tr_id: TTTC0953U\n  params: CANO, ACNT_PRDT_CD, PDNO, ORGN_ODNO,") ||
+		!strings.Contains(apis[0], "  example: domestic_bond/order_rvsecncl\n") {
+		t.Errorf("apis.md's bond orders:\n%s", apis[0][strings.Index(apis[0], "## domestic-bond"):])
+	}
+	if !strings.Contains(skill, "apis.md, in this skill's folder, lists every") {
+		t.Error("SKILL.md does not point at apis.md")
+	}
 	for _, want := range []string{"`prod` (default) — real (live market)", "12345678-01 (reads and orders), 87654321-01 (reads); rate: 18 calls a second",
 		"`paper` — paper (모의투자); markets: " + strings.Join(Markets, ", ") + "; opens: quote; accounts: none; rate: 2 calls a second"} {
 		if !strings.Contains(skill, want) {

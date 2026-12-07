@@ -932,7 +932,9 @@ KIS is 한국투자증권's Open API, REST only, behind a table of every endpoin
 KIS's official examples call
 ([open-trading-api](https://github.com/koreainvestment/open-trading-api),
 read by `internal/proxy/kisproxy/gentable.go`): a path outside it, or a
-`tr_id` the path does not take, is not forwarded. An env opens markets
+`tr_id` the path does not take, is not forwarded. Agents read the table as
+`apis.md` beside the psps-kis skill: each endpoint's path, KIS's name for it,
+its `tr_id` values, the parameters the example sends, and the example. An env opens markets
 (`domestic-stock` with ETF/ETN/ELW, `overseas-stock`,
 `domestic-futureoption`, `overseas-futureoption`, `domestic-bond`) and
 families: `quote` (시세), `account` (잔고·체결·예수금 조회) and `order`

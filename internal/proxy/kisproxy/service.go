@@ -194,7 +194,7 @@ func (Service) Workspace(v proxy.View) (proxy.Workspace, error) {
 			ws.Env = append(ws.Env, "KIS_APP_KEY_"+proxy.EnvSuffix(n)+"="+t, "KIS_MODE_"+proxy.EnvSuffix(n)+"="+envs[n].mode())
 		}
 	}
-	ws.Files = proxy.SkillFiles("kis", skillBody(v, envs))
+	ws.Files = skillFiles(v, envs)
 	return ws, nil
 }
 

@@ -34,6 +34,9 @@ var (
 	paperNote  = regexp.MustCompile(`모의투자\]?\s*(V[A-Z0-9]{5,15})`)
 	fetchCall  = regexp.MustCompile(`_url_fetch\(([^)]*)\)`)
 	postFlag   = regexp.MustCompile(`postFlag\s*=\s*True`)
+	paramBlock = regexp.MustCompile(`(?s)\bparams\s*=\s*\{(.*?)\}`)
+	paramKey   = regexp.MustCompile(`"([A-Za-z0-9_]+)"\s*:`)
+	paramSet   = regexp.MustCompile(`\bparams\["([A-Za-z0-9_]+)"\]\s*=`)
 	derivePapr = `"V" + tr_id[1:]`
 )
 
@@ -43,6 +46,7 @@ type api struct {
 	account      bool
 	title        string
 	from         string
+	params       []string
 }
 
 func main() {
@@ -115,6 +119,21 @@ func main() {
 			}
 			sort.Strings(a.trs)
 			a.account = strings.Contains(src, `"CANO"`)
+			// The parameters the example sends, in its order: the dict it
+			// builds, then any it adds.
+			seen := map[string]bool{}
+			add := func(ms [][]string) {
+				for _, m := range ms {
+					if !seen[m[1]] {
+						seen[m[1]] = true
+						a.params = append(a.params, m[1])
+					}
+				}
+			}
+			if b := paramBlock.FindStringSubmatch(src); b != nil {
+				add(paramKey.FindAllStringSubmatch(b[1], -1))
+			}
+			add(paramSet.FindAllStringSubmatch(src, -1))
 			a.title = titles[m.Name()+"/"+d.Name()]
 			if prev, ok := byPath[a.path]; ok {
 				fail("%s and %s both call %s", prev.from, a.from, a.path)
@@ -136,7 +155,8 @@ func main() {
 	fmt.Fprintf(&out, "var table = []API{\n")
 	for _, p := range paths {
 		a := byPath[p]
-		fmt.Fprintf(&out, "\t{Path: %q, Method: %q, TRs: %#v, Account: %v, Title: %q},\n", a.path, a.method, a.trs, a.account, a.title)
+		fmt.Fprintf(&out, "\t{Path: %q, Method: %q, TRs: %#v, Account: %v, Title: %q,\n\t\tExample: %q, Params: %#v},\n",
+			a.path, a.method, a.trs, a.account, a.title, a.from, a.params)
 	}
 	fmt.Fprintf(&out, "}\n")
 	src, err := format.Source(out.Bytes())

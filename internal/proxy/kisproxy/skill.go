@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hongzio/psps/internal/proxy"
+	"github.com/hongzio/psps/internal/shimproto"
 )
 
 // The skill is what an agent reads before it touches a brokerage account,
@@ -29,7 +30,11 @@ and attaches them on the way out. KIS_BASE_URL points at that proxy; use it in
 place of https://openapi.koreainvestment.com:9443 (or the paper server).
 
 Requests are KIS's own REST API, unchanged: the same paths, the same tr_id
-header, the same parameters. Send the workspace token as the appkey header:
+header, the same parameters. apis.md, in this skill's folder, lists every
+endpoint the proxy forwards, by market and family: its path, what KIS calls it
+(정정취소, 잔고, 호가 ...), the tr_id values it takes, the parameters KIS's
+official example sends, and that example's name. Search it before guessing a
+path. Send the workspace token as the appkey header:
 
     curl -sS "$KIS_BASE_URL/uapi/domestic-stock/v1/quotations/inquire-price?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=005930" \
       -H "appkey: $KIS_APP_KEY" -H "tr_id: FHKST01010100"
@@ -74,9 +79,9 @@ is not an obstacle to reshape a request around.
 The answer is KIS-shaped, rt_cd 1 with msg_cd PSPS, and msg1 says why and, for
 a decision of the operator's, the exact command that would change it. A
 refusal naming a market, a family (quote, account, order), or an account is the
-operator's boundary: ask them, with what you need and why. A path the proxy
-does not know is outside its table of KIS's REST API (from KIS's official
-examples); it is not forwarded.
+operator's boundary: ask them, with what you need and why. A path that is not
+in apis.md is outside the proxy's table of KIS's REST API; it is not
+forwarded.
 
 There is no other route to KIS from this isolation: the proxy is the only
 thing the token in KIS_APP_KEY opens.
@@ -124,4 +129,70 @@ func skillBody(v proxy.View, envs map[string]Env) string {
 		def = "(none)"
 	}
 	return fmt.Sprintf(skillTemplate, list, def)
+}
+
+// skillFiles are SKILL.md and, beside it, apis.md in each agent CLI's
+// skill folder.
+func skillFiles(v proxy.View, envs map[string]Env) []shimproto.SyncFile {
+	files := proxy.SkillFiles("kis", skillBody(v, envs))
+	apis := apisDoc()
+	for _, dir := range proxy.SkillDirs("kis") {
+		files = append(files, shimproto.SyncFile{Path: dir + "/apis.md", Mode: 0o644, Agent: true, Content: apis})
+	}
+	return files
+}
+
+var familyKorean = map[string]string{
+	Quote:   "시세·순위·종목정보",
+	Account: "잔고·체결·예수금·매수가능 조회",
+	Order:   "주문·정정·취소·예약",
+}
+
+// exampleBase is where KIS keeps the examples the table was read from.
+const exampleBase = "https://github.com/koreainvestment/open-trading-api/tree/main/examples_llm/"
+
+// apisDoc is the table as an agent reads it: every endpoint the proxy
+// forwards, by market and family. It is the same for every env; SKILL.md
+// says which markets and families each opens.
+func apisDoc() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `# KIS REST API through the psps proxy
+
+Every endpoint the proxy forwards, read from KIS's official examples
+(koreainvestment/open-trading-api, examples_llm, at %s). A path that
+is not here is refused. Whether an env opens one is SKILL.md's list: the
+market and family each entry is under.
+
+Each entry: the method and path, what KIS calls it, the tr_id values it takes
+(a paper one starts with V; where an example has several, they differ by
+side, exchange or server), the parameters KIS's example sends (a GET's query,
+a POST's JSON body; CANO and ACNT_PRDT_CD name the account), and the example
+itself, at %s<example>.
+`, TableSource, exampleBase)
+	byGroup := map[string][]Route{}
+	for _, a := range table {
+		r, ok := Lookup(a.Path)
+		if !ok {
+			continue
+		}
+		byGroup[r.Market+" "+r.Family] = append(byGroup[r.Market+" "+r.Family], r)
+	}
+	for _, m := range Markets {
+		fmt.Fprintf(&b, "\n## %s\n", m)
+		for _, f := range Families {
+			rs := byGroup[m+" "+f]
+			if len(rs) == 0 {
+				continue
+			}
+			fmt.Fprintf(&b, "\n### %s — %s\n\n", f, familyKorean[f])
+			for _, r := range rs {
+				fmt.Fprintf(&b, "- %s %s — %s\n  tr_id: %s\n", r.Method, r.Path, r.Title, strings.Join(r.TRs, ", "))
+				if len(r.Params) > 0 {
+					fmt.Fprintf(&b, "  params: %s\n", strings.Join(r.Params, ", "))
+				}
+				fmt.Fprintf(&b, "  example: %s\n", r.Example)
+			}
+		}
+	}
+	return b.String()
 }
