@@ -744,6 +744,14 @@ func (m *Manager) UpgradeIsolation(ctx context.Context, name string, progress io
 	m.killIfStuck(ctx, iso)
 	err = m.cli.Remove(ctx, iso.Container)
 	if err == nil {
+		// The new image's shim may open ports the old one refused: its
+		// version is not known until it answers a ping, and the old
+		// tunnel, reconnecting to the new VM before then, would leave
+		// them shut. ensureIsolation opens a tunnel again after the ping.
+		m.stopTunnel(iso.ID)
+		m.mu.Lock()
+		delete(m.versions, iso.ID)
+		m.mu.Unlock()
 		iso.Image = image
 		// An isolation from before the fence leaves the shared default
 		// network for one of its own.

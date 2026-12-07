@@ -14,8 +14,10 @@ import (
 
 	"github.com/hongzio/psps/internal/api"
 	"github.com/hongzio/psps/internal/creds"
+	"github.com/hongzio/psps/internal/isolation"
 	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/portproxy"
+	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/store"
 )
 
@@ -314,4 +316,33 @@ func TestAnOldImageIsToldToUpgrade(t *testing.T) {
 		}
 	}
 	t.Fatal("not told to upgrade")
+}
+
+// An upgraded isolation's new VM is not taken for its old shim: until
+// the new one answers, no version is known and no tunnel reconnects, so
+// the tunnel then opens every port the new shim has.
+func TestAnUpgradeForgetsTheOldShim(t *testing.T) {
+	e, m := portEnv(t)
+	e.tunnelUp(m)
+	m.mu.Lock()
+	m.versions[testIsoID] = "6"
+	m.mu.Unlock()
+	var atCreate string
+	var tunnelAtCreate bool
+	e.fc.onCreate = func(isolation.Spec) {
+		atCreate = m.shimVersion(testIsoID)
+		m.mu.Lock()
+		_, tunnelAtCreate = m.tunnels[testIsoID]
+		m.mu.Unlock()
+	}
+	if _, err := m.UpgradeIsolation(context.Background(), "dev", nil); err != nil {
+		t.Fatal(err)
+	}
+	if atCreate != "" || tunnelAtCreate {
+		t.Fatalf("at the new VM's start: version %q, tunnel %v", atCreate, tunnelAtCreate)
+	}
+	if v := m.shimVersion(testIsoID); v != shimproto.Version {
+		t.Fatalf("version after: %q", v)
+	}
+	e.waitFor("the tunnel again", func() bool { return m.liveTunnel(testIsoID) != nil })
 }

@@ -180,6 +180,8 @@ type fakeContainers struct {
 	// container refuses one.
 	created []string
 	refuse  string
+	// onCreate, if set, runs at each Create.
+	onCreate func(isolation.Spec)
 	// copies and refuseCopy: CopyVolume's.
 	copies     []string
 	refuseCopy string
@@ -303,6 +305,9 @@ func (f *fakeContainers) boot(name string) error {
 
 func (f *fakeContainers) Start(_ context.Context, name string) error { return f.boot(name) }
 func (f *fakeContainers) Create(_ context.Context, spec isolation.Spec) error {
+	if f.onCreate != nil {
+		f.onCreate(spec)
+	}
 	name, cpus, memory, swap, mounts := spec.Container, spec.CPUs, spec.Memory, spec.Swap, spec.Mounts
 	f.mu.Lock()
 	// Recorded by the isolation's ID, the container's name past its prefix.
