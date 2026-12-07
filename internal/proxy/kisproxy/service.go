@@ -38,10 +38,11 @@ const (
 	hashkeyPath = "/uapi/hashkey"
 )
 
-// Rates are KIS's per-app-key limits, a little under them: 20 calls a
-// second on the real server and 2 on paper (the official examples' own
-// pacing). They are kept per app key across every isolation, since KIS
-// counts the key, not who used it.
+// Rates are the default calls a second per app key, a little under KIS's
+// documented limits: 20 on the real server and 2 on paper (the official
+// examples' own pacing). A key's real limit can be lower, so an env sets
+// its own (rate). Either is kept per app key across every isolation,
+// since KIS counts the key, not who used it.
 var Rates = map[string]float64{Real: 18, Paper: 2}
 
 type Service struct {
@@ -65,6 +66,8 @@ func (Service) Fields() []proxy.Field {
 			Help: "a market that opens (repeat; replaces the list; default all)"},
 		{Key: "families", Kind: proxy.List, Flag: "allow-api", Clear: "clear-apis", Metavar: "FAMILY", Choices: Families,
 			Help: "quote (시세), account (잔고·체결·예수금 조회) or order (주문·정정·취소); repeat; replaces the list; default quote and account"},
+		{Key: "rate", Kind: proxy.Int, Flag: "rate", Metavar: "N",
+			Help: "calls a second through the app key, across every isolation (0 for the default: 18 real, 2 paper); lower it when KIS answers EGW00201 below the default"},
 		{Key: "accounts", Kind: proxy.List, Flag: "allow-account", Clear: "clear-accounts", Metavar: "CANO-PRDT[=CAPS]",
 			Caps: []proxy.Cap{{Name: Account, Help: "read the account"}, {Name: Order, Help: "order on it (needs account)"}},
 			Help: "an account the app key opens, 12345678-01; =account reads it but never orders (repeat; replaces the list)"},
@@ -102,6 +105,15 @@ func (Service) Normalize(name string, env map[string]any) ([]string, error) {
 	accounts, err := MergeAccounts(proxy.Strings(env, "accounts"))
 	if err != nil {
 		return nil, err
+	}
+	// Absent and 0 are the mode's default, which follows a change of mode.
+	switch rate := proxy.IntOr(env, "rate", 0); {
+	case rate < 0:
+		return nil, fmt.Errorf("--rate %d: calls a second is 1 or more, or 0 for the default", rate)
+	case rate == 0:
+		delete(env, "rate")
+	default:
+		env["rate"] = rate
 	}
 	var warn []string
 	// An order whose account cannot be read is a boundary nobody chose:
@@ -218,18 +230,21 @@ func (s Service) New(h proxy.Host) proxy.Instance {
 }
 
 // buckets are per app key and mode, for the daemon's life, shared by every
-// isolation's instance.
+// isolation's instance. The rate is the env's at each request, so an edit
+// takes effect on the next one without refilling the bucket; two envs on
+// one key with different rates share what is left.
 var buckets sync.Map
 
-func bucketFor(appKey, mode string) *proxy.TokenBucket {
+func bucketFor(appKey, mode string, rate float64) *proxy.TokenBucket {
 	sum := sha256.Sum256([]byte(mode + "\x00" + appKey))
 	key := hex.EncodeToString(sum[:8])
-	if b, ok := buckets.Load(key); ok {
-		return b.(*proxy.TokenBucket)
+	b, ok := buckets.Load(key)
+	if !ok {
+		b, _ = buckets.LoadOrStore(key, proxy.NewTokenBucket(rate*60, rate, nil))
 	}
-	rate := Rates[mode]
-	b, _ := buckets.LoadOrStore(key, proxy.NewTokenBucket(rate*60, rate, nil))
-	return b.(*proxy.TokenBucket)
+	tb := b.(*proxy.TokenBucket)
+	tb.SetRate(rate*60, rate)
+	return tb
 }
 
 type instance struct {
@@ -390,10 +405,10 @@ func (in *instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		in.refuseErr(w, r, err)
 		return
 	}
-	if ok, retry := bucketFor(k.appKey, e.mode()).Allow(); !ok {
+	if ok, retry := bucketFor(k.appKey, e.mode(), e.rate()).Allow(); !ok {
 		// KIS's own code for it, so code written for KIS backs off the
 		// way it already does.
-		in.refuse(w, r, 429, "EGW00201", fmt.Sprintf("kis: this app key's rate (%g calls a second, kept across every isolation) is spent; wait and retry", Rates[e.mode()]), retry)
+		in.refuse(w, r, 429, "EGW00201", fmt.Sprintf("kis: this app key's rate (%g calls a second, kept across every isolation) is spent; wait and retry", e.rate()), retry)
 		return
 	}
 	target := Hosts[e.mode()] + rawPath
@@ -626,6 +641,7 @@ func (s Service) Check(ctx context.Context, name string, cfg json.RawMessage, c 
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "server     %s (%s)\n", Hosts[mode], mode)
+	fmt.Fprintf(&out, "rate       %g calls a second\n", e.rate())
 	if issued {
 		fmt.Fprintf(&out, "token      issued now, until %s KST (KIS sends a KakaoTalk message for each)\n", expiry(k.expires))
 	} else {

@@ -226,6 +226,22 @@ func TestNormalize(t *testing.T) {
 		t.Errorf("nothing open: %v", warn)
 	}
 
+	env = map[string]any{"rate": 3}
+	s.Normalize("prod", env)
+	if env["rate"] != 3 {
+		t.Errorf("rate 3: %v", env["rate"])
+	}
+	env = map[string]any{"rate": float64(0)}
+	s.Normalize("prod", env)
+	if _, ok := env["rate"]; ok {
+		t.Errorf("rate 0 is the default, stored as nothing: %v", env)
+	}
+	if _, err := s.Normalize("prod", map[string]any{"rate": -1}); err == nil {
+		t.Error("rate -1 accepted")
+	}
+	if (Env{}).rate() != 18 || (Env{Mode: Paper}).rate() != 2 || (Env{Mode: Paper, Rate: 5}).rate() != 5 {
+		t.Error("rate defaults")
+	}
 	if _, err := s.Normalize("prod", map[string]any{"mode": "live"}); err == nil {
 		t.Error("mode live accepted")
 	}

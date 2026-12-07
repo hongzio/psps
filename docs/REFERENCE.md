@@ -924,7 +924,9 @@ psps iso expose dev linear work
 ```
 
 Port 3030 came after the others: an isolation made before it serves Linear
-after `psps iso upgrade NAME`.
+after `psps iso upgrade NAME`. Services that are MCP servers reach agents at launch
+— Claude Code through `--mcp-config /etc/psps/mcp.json`, Codex through `-c
+mcp_servers.…` — so neither tool's own configuration is touched.
 
 KIS is 한국투자증권's Open API, REST only, behind a table of every endpoint
 KIS's official examples call
@@ -956,12 +958,12 @@ it issues and issues one a minute, so it is kept beside the key in the
 credentials file and issued again only near its end or when KIS refuses it
 (once, and the request is sent again). An isolation's own `/oauth2/tokenP` is
 answered by the proxy with its workspace token and never reaches KIS. The
-rate is KIS's per app key, a little under it (18 a second real, 2 paper),
-across every isolation. Real-time WebSocket quotes are not proxied. Port 3031
-came after 3030: an isolation made before it serves KIS after `psps iso
-upgrade NAME`. Services that are MCP servers reach agents at launch
-— Claude Code through `--mcp-config /etc/psps/mcp.json`, Codex through `-c
-mcp_servers.…` — so neither tool's own configuration is touched.
+rate is kept per app key across every isolation: by default a little under
+KIS's documented limit (18 calls a second real, 2 paper), and `--rate N` sets
+an env's own, for a key KIS holds lower (it answers EGW00201 past it);
+`--rate 0` is the default again. Real-time WebSocket quotes are not proxied.
+Port 3031 came after 3030: an isolation made before it serves KIS after `psps
+iso upgrade NAME`.
 
 Isolations created before the proxies need `psps iso upgrade NAME` once;
 `psps iso ls` says so under PROXIES.

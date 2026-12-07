@@ -88,6 +88,21 @@ func NewTokenBucket(perMinute, burst float64, now func() time.Time) *TokenBucket
 	return &TokenBucket{rate: perMinute / 60, burst: burst, now: now, tokens: burst, stamp: now()}
 }
 
+// SetRate changes the budget from now on. What is left carries over,
+// capped at the new burst, so a change neither refills nor empties it.
+func (b *TokenBucket) SetRate(perMinute, burst float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rate == perMinute/60 && b.burst == burst {
+		return
+	}
+	cur := b.now()
+	b.tokens = math.Min(b.burst, b.tokens+cur.Sub(b.stamp).Seconds()*b.rate)
+	b.stamp = cur
+	b.rate, b.burst = perMinute/60, burst
+	b.tokens = math.Min(b.tokens, burst)
+}
+
 // Allow says whether a request may go now, and if not how long until one
 // may.
 func (b *TokenBucket) Allow() (bool, time.Duration) {

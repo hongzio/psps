@@ -55,10 +55,11 @@ KIS_MODE_<ENV>; using another env is sending its token as the appkey.
 - An account request names its account as KIS expects: CANO (the 8 digits) and
   ACNT_PRDT_CD (the 2-digit product code), in the query of a GET and in the
   JSON body of a POST, each once, spelled in capitals.
-- The rate is %[3]s; a burst past it is answered 429 with msg_cd
-  EGW00201, which is KIS's own code for it. Wait and retry; do not tighten the
-  loop. List calls page with the tr_cont header (send N with the CTX_AREA_*
-  keys the last answer gave).
+- Each env's rate above is per app key and shared with every isolation; a
+  burst past it is answered 429 with msg_cd EGW00201, which is KIS's own code
+  for it, and KIS answers the same when its own limit is lower. Wait and
+  retry; do not tighten the loop. List calls page with the tr_cont header
+  (send N with the CTX_AREA_* keys the last answer gave).
 
 ## Orders
 
@@ -111,8 +112,8 @@ func skillBody(v proxy.View, envs map[string]Env) string {
 				accts = append(accts, name+" (reads)")
 			}
 		}
-		lines = append(lines, fmt.Sprintf("- `%s`%s — %s; markets: %s; opens: %s; accounts: %s",
-			n, def, server, orNone(e.Markets), orNone(e.Families), orNone(accts)))
+		lines = append(lines, fmt.Sprintf("- `%s`%s — %s; markets: %s; opens: %s; accounts: %s; rate: %g calls a second",
+			n, def, server, orNone(e.Markets), orNone(e.Families), orNone(accts), e.rate()))
 	}
 	list := strings.Join(lines, "\n")
 	if list == "" {
@@ -122,5 +123,5 @@ func skillBody(v proxy.View, envs map[string]Env) string {
 	if def == "" {
 		def = "(none)"
 	}
-	return fmt.Sprintf(skillTemplate, list, def, fmt.Sprintf("%g a second on real and %g on paper per app key, shared with every isolation", Rates[Real], Rates[Paper]))
+	return fmt.Sprintf(skillTemplate, list, def)
 }

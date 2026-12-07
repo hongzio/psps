@@ -117,6 +117,8 @@ type Env struct {
 	// Accounts are CANO-ACNT_PRDT_CD, optionally narrowed: =account reads
 	// the account but never orders on it.
 	Accounts []string `json:"accounts"`
+	// Rate is calls a second through the app key; 0 is the mode's default.
+	Rate int `json:"rate,omitempty"`
 }
 
 func (e Env) mode() string {
@@ -124,6 +126,13 @@ func (e Env) mode() string {
 		return Real
 	}
 	return e.Mode
+}
+
+func (e Env) rate() float64 {
+	if e.Rate > 0 {
+		return float64(e.Rate)
+	}
+	return Rates[e.mode()]
 }
 
 // AccountCaps are what an entry of Accounts may narrow itself to.

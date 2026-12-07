@@ -461,6 +461,31 @@ func TestTheRateIsPerAppKey(t *testing.T) {
 	}
 }
 
+// An env's own rate is the key's, set below the default for a key KIS
+// holds lower; an edit takes effect on the next request.
+func TestAnEnvSetsItsOwnRate(t *testing.T) {
+	e := openEnv()
+	e.Rate = 1
+	h := newHarness(t, e)
+	if a := h.price(h.base); a.Status != 200 {
+		t.Fatalf("%d %s", a.Status, a.Body)
+	}
+	a := h.price(h.base)
+	if a.Status != 429 || a.KIS.Code != "EGW00201" || !strings.Contains(a.KIS.Msg, "(1 calls a second") {
+		t.Errorf("second call at 1 a second: %d %s", a.Status, a.Body)
+	}
+	// Raised, it fills at the new rate from what was left, not at once.
+	e.Rate = 0
+	h.setEnv("prod", e, wsToken)
+	h.price(h.base)
+	time.Sleep(1100 * time.Millisecond)
+	for i := 0; i < 3; i++ {
+		if a := h.price(h.base); a.Status != 200 {
+			t.Errorf("at the default, call %d: %d %s", i, a.Status, a.Body)
+		}
+	}
+}
+
 func TestALargeAnswerStreamsWhole(t *testing.T) {
 	h := newHarness(t, openEnv())
 	big := `{"rt_cd":"0","output":"` + strings.Repeat("x", 3<<20) + `"}`
@@ -511,8 +536,8 @@ func TestWorkspace(t *testing.T) {
 		t.Fatalf("%d files", len(ws.Files))
 	}
 	skill := ws.Files[0].Content
-	for _, want := range []string{"`prod` (default) — real (live market)", "12345678-01 (reads and orders), 87654321-01 (reads)",
-		"`paper` — paper (모의투자); markets: " + strings.Join(Markets, ", ") + "; opens: quote; accounts: none"} {
+	for _, want := range []string{"`prod` (default) — real (live market)", "12345678-01 (reads and orders), 87654321-01 (reads); rate: 18 calls a second",
+		"`paper` — paper (모의투자); markets: " + strings.Join(Markets, ", ") + "; opens: quote; accounts: none; rate: 2 calls a second"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("skill lacks %q", want)
 		}
@@ -529,7 +554,7 @@ func TestCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"token      issued now", "quote      005930 answered", "12345678-01  opens (주식잔고조회", "12345678-03  opens (선물옵션 잔고현황", "12345678-21  not probed"} {
+	for _, want := range []string{"rate       18 calls a second", "token      issued now", "quote      005930 answered", "12345678-01  opens (주식잔고조회", "12345678-03  opens (선물옵션 잔고현황", "12345678-21  not probed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check lacks %q:\n%s", want, out)
 		}
