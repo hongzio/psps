@@ -1147,6 +1147,40 @@ func TestAReloadReplacesTheProcessAtOnce(t *testing.T) {
 	e.waitFor("the conversation goes on", func() bool { return e.hasAssistant(a.ID, "echo: two") })
 }
 
+// A process killed while idle (the kernel's OOM killer, say) leaves the
+// agent in error with no process: a reload gives it a new one, resuming its
+// conversation, with no message.
+func TestAReloadRevivesAnAgentWhoseProcessWasKilled(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	m, stop := e.daemon()
+	defer stop()
+	a, err := m.CreateAgent(ctx, api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Prompt: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("first answer", func() bool { return e.hasAssistant(a.ID, "echo: one") && status(m, a.ID) == event.StatusIdle })
+	if err := syscall.Kill(agentPID(t, m, a.ID), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the error", func() bool {
+		ag, _ := m.Agent(a.ID)
+		return !ag.State.Alive && status(m, a.ID) == event.StatusError
+	})
+
+	if err := m.Reload(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("a new process, with no message", func() bool {
+		ag, _ := m.Agent(a.ID)
+		return ag.State.Alive && status(m, a.ID) == event.StatusIdle
+	})
+	if err := m.Send(a.ID, "two"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the conversation goes on", func() bool { return e.hasAssistant(a.ID, "echo: two") })
+}
+
 // A message sent while the idle process is being replaced goes to the next
 // one, not into the process on its way out, where it would be cut off.
 func TestAMessageSentAsTheProcessIsReplacedGoesToTheNextOne(t *testing.T) {

@@ -79,6 +79,8 @@ func TestAReloadWaitsForAnIdleProcessWithNothingInTheBackground(t *testing.T) {
 		st  driver.State
 	}{
 		{"working", driver.State{Alive: true, Busy: true, Status: event.StatusWorking}},
+		{"blocked", driver.State{Alive: true, Status: event.StatusBlocked}},
+		{"starting", driver.State{Alive: true, Status: event.StatusStarting}},
 		{"queued", driver.State{Alive: true, Status: event.StatusIdle, Queued: 1}},
 		{"in the background", driver.State{Alive: true, Status: event.StatusIdle, Background: 1}},
 	} {

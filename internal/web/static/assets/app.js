@@ -2622,11 +2622,12 @@ function agentView() {
   return frag
 }
 
-// reloadBlock is why a's process cannot be reloaded now, or '': only an
-// idle one with nothing in the background, which would end with it.
+// reloadBlock is why a's process cannot be reloaded now, or '': only one
+// with no turn under way (idle, or left in error or interrupted) and nothing
+// in the background, which would end with it.
 function reloadBlock(a) {
   const st = a.state || {}
-  if ((st.status || 'idle') !== 'idle' || st.busy || st.queued) return 'Reload: not while it is not idle'
+  if (['working', 'blocked', 'starting'].includes(st.status) || st.busy || st.queued) return 'Reload: not while it is not idle'
   const tasks = liveTasks(a)
   if (st.background || tasks.length) return `Reload: not while ${tasks.length ? tasksSummary(tasks) : plural(st.background, 'task') + ' running'} in the background, which would end with its process`
   return ''

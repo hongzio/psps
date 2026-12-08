@@ -512,8 +512,10 @@ one to ask, so it does not.
   reload icon beside the agent's name in the web. The new process starts
   at once with no message and resumes the conversation. It reads its
   isolation's services and environment, its options and its skills afresh.
-  Only an idle agent with nothing in the background can be reloaded, since
-  those tasks would end with the process. The icon is disabled otherwise,
+  Only an agent with no turn under way and nothing in the background can
+  be reloaded, since those tasks would end with the process. One left in
+  error, such as a process the isolation's OOM killer ended, can be: it
+  gets a new process. The icon is disabled otherwise,
   and its tooltip says why.
 - An isolation is an ID to psps (`7f3a9c1b`); its name is what people call
   it. Everything that belongs to it names it by ID: its agents, exposures,
