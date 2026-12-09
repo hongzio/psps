@@ -111,7 +111,7 @@ func (m *Manager) attach(ctx context.Context, a store.Agent, images [][]byte) (a
 	}
 	// One from before the rename writes only under gero, and one older
 	// still a binary file as its base64.
-	if v := m.shimVersion(iso.ID); v != "" && v < shimproto.RenameVersion {
+	if v := m.shimVersion(iso.ID); v != "" && !shimproto.AtLeast(v, shimproto.RenameVersion) {
 		return attached{}, httpError{http.StatusConflict, fmt.Errorf("isolation %s runs an image too old to take images; `psps iso upgrade %s` moves it onto the current one", iso.Name, iso.Name)}
 	}
 	var req shimproto.SyncRequest

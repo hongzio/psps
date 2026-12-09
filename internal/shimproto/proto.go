@@ -11,7 +11,10 @@
 // one component whose upgrade means restarting every agent — rarely changes.
 package shimproto
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // Version is reported by ping so the daemon can tell an outdated shim apart.
 // 2 added `psps-shim tunnel` and `psps-shim sync`, which the credential
@@ -137,6 +140,16 @@ const (
 // PortVersion is the first shim whose tunnel opens port: the ones past
 // 3029 came after the range first stopped there, and 3031 after it
 // stopped at 3030.
+// AtLeast is whether shim version v is want or later. Versions are numbers
+// written as text, so they are compared as numbers: "10" comes after "9".
+// A v that is not one ("", for a shim not heard from) is not; a caller that
+// takes an unknown shim to be current says so itself.
+func AtLeast(v, want string) bool {
+	n, err := strconv.Atoi(v)
+	w, werr := strconv.Atoi(want)
+	return err == nil && werr == nil && n >= w
+}
+
 func PortVersion(port int) string {
 	switch {
 	case port > 3030:

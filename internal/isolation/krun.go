@@ -304,7 +304,7 @@ func (k Krun) create(ctx context.Context, s Spec, dns []string) error {
 		ExecSocket: k.execSocket(s.Container), Console: k.consoleLog(s.Container),
 		Hostname: s.Container, Fence: s.Fence, DNS: dns,
 	}
-	cfg.Share, init.Shares = krunShares(initDir, s.Mounts, img.Shim != "" && img.Shim >= shimproto.SharesVersion)
+	cfg.Share, init.Shares = krunShares(initDir, s.Mounts, shimproto.AtLeast(img.Shim, shimproto.SharesVersion))
 	cfg.Args = []string{"vm-init"}
 	if err := os.Mkdir(initDir, 0o700); err != nil {
 		return err

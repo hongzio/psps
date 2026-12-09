@@ -233,7 +233,7 @@ func (m *Manager) runTunnel(iso string, ts *tunnelState) error {
 	if err != nil {
 		return err
 	}
-	if v := m.shimVersion(iso); v != "" && v < shimproto.ProxiesVersion {
+	if v := m.shimVersion(iso); v != "" && !shimproto.AtLeast(v, shimproto.ProxiesVersion) {
 		return fmt.Errorf("the isolation's image predates the credential proxies; run `psps iso upgrade %s`", rec.Name)
 	}
 	conn, err := m.cli.DialTunnel(m.ctx, rec.Container)
@@ -521,7 +521,7 @@ func (m *Manager) syncLocked(ctx context.Context, iso store.Isolation) {
 	if len(m.registry().All()) == 0 {
 		return
 	}
-	if v := m.shimVersion(iso.ID); v != "" && v < shimproto.ProxiesVersion {
+	if v := m.shimVersion(iso.ID); v != "" && !shimproto.AtLeast(v, shimproto.ProxiesVersion) {
 		return
 	}
 	w, err := m.workspace(iso.ID)
@@ -530,13 +530,13 @@ func (m *Manager) syncLocked(ctx context.Context, iso store.Isolation) {
 		return
 	}
 	req := w.req
-	if v := m.shimVersion(iso.ID); v != "" && v < shimproto.SkillsVersion {
+	if v := m.shimVersion(iso.ID); v != "" && !shimproto.AtLeast(v, shimproto.SkillsVersion) {
 		// It would write a binary file as its base64 and cannot prune.
 		req.Files = slices.DeleteFunc(slices.Clone(req.Files), func(f shimproto.SyncFile) bool { return f.Base64 })
 		req.Prune = nil
 	}
 	old := false
-	if v := m.shimVersion(iso.ID); v != "" && v < shimproto.RenameVersion {
+	if v := m.shimVersion(iso.ID); v != "" && !shimproto.AtLeast(v, shimproto.RenameVersion) {
 		old = true
 		req = asGero(req)
 	} else if isolation.Gero(iso.Container) {
@@ -580,7 +580,7 @@ func (m *Manager) shimVersion(iso string) string {
 // unknown version is taken to be current.
 func (m *Manager) shimOpens(iso string, port int) bool {
 	v := m.shimVersion(iso)
-	return v == "" || v >= shimproto.PortVersion(port)
+	return v == "" || shimproto.AtLeast(v, shimproto.PortVersion(port))
 }
 
 // servicesChanged follows an edit to what isolations' proxies serve, by ID:

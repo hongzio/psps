@@ -344,7 +344,7 @@ func closeWrite(c net.Conn) {
 func (m *Manager) forwardTunnel(ctx context.Context, id string) (*tunnel.Tunnel, error) {
 	name := m.isoName(id)
 	if t := m.liveTunnel(id); t != nil {
-		if v := m.shimVersion(id); v != "" && v < shimproto.ForwardsVersion {
+		if v := m.shimVersion(id); v != "" && !shimproto.AtLeast(v, shimproto.ForwardsVersion) {
 			return nil, proxy.Deny("isolation %s's image predates forwarded ports: `psps iso upgrade %s` replaces its container with one that has them", name, name)
 		}
 		return t, nil

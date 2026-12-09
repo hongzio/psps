@@ -223,7 +223,7 @@ func sharesWritable(iso store.Isolation, want []isolation.Mount, shim string) (c
 		return c, false
 	}
 	const check = "its writable shares are writable by agents"
-	if shim != "" && shim < shimproto.SharesVersion {
+	if shim != "" && !shimproto.AtLeast(shim, shimproto.SharesVersion) {
 		return fail(check, api.SevConfig, strings.Join(rw, ", "), "only by root in it",
 			"its image predates agents writing a shared folder in a krun VM; `psps iso upgrade "+iso.Name+"` gives them that"), true
 	}
