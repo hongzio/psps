@@ -153,7 +153,7 @@ type claudeSnap struct {
 	PendingTurns int             `json:"pending_turns,omitempty"`
 	Tasks        []Task          `json:"tasks"`
 	TaskFiles    *clTaskSnap     `json:"task_files,omitempty"`
-	Queue        []string        `json:"queue"`
+	Queue        []Prompt        `json:"queue"`
 	Pending      []clPendingSnap `json:"pending"`
 	Stop         bool            `json:"stop,omitempty"`
 	Stopping     bool            `json:"stopping,omitempty"`
@@ -260,7 +260,7 @@ type codexSnap struct {
 	Calls     map[int64]string  `json:"calls"`
 	TurnID    string            `json:"turn_id,omitempty"`
 	Pending   []cxPendingSnap   `json:"pending"`
-	Queue     []string          `json:"queue"`
+	Queue     []Prompt          `json:"queue"`
 	Sending   bool              `json:"sending,omitempty"`
 	Defaults  *cxApproval       `json:"defaults,omitempty"`
 	Reading   bool              `json:"reading,omitempty"`

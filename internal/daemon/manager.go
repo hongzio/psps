@@ -141,6 +141,9 @@ type Manager struct {
 	// is kept (host.go); "" runs no agent on the Mac.
 	hostRoot string
 	host     hostState
+	// attachDir is where the Mac keeps the images sent with messages
+	// (attachments.go); "" takes none.
+	attachDir string
 
 	// services are the credential proxies; creds is where their secrets
 	// live. tunnelPort maps a proxy's port to the one opened inside the
@@ -1433,9 +1436,6 @@ func (m *Manager) Send(id, text string) error {
 // Rewind takes the agent back to before one of its user messages, the
 // event eventID, and sends text in its place.
 func (m *Manager) Rewind(id string, eventID int64, text string) error {
-	if strings.TrimSpace(text) == "" {
-		return badRequest(errors.New("empty message"))
-	}
 	r, err := m.runtime(id)
 	if err != nil {
 		return err
@@ -1450,7 +1450,22 @@ func (m *Manager) Rewind(id string, eventID int64, text string) error {
 	if e.Kind != event.KindUser {
 		return badRequest(fmt.Errorf("event %d is not a message to the agent", eventID))
 	}
-	return r.rewind(e.Src, text)
+	if strings.TrimSpace(text) == "" && len(e.Images) == 0 {
+		return badRequest(errors.New("empty message"))
+	}
+	// The images it had go again with its new text, put in place anew.
+	var at attached
+	if len(e.Images) > 0 {
+		imgs, err := m.keptImages(e.Images)
+		if err != nil {
+			return err
+		}
+		a, _, _ := r.view()
+		if at, err = m.attach(m.ctx, a, imgs); err != nil {
+			return err
+		}
+	}
+	return r.rewind(e.Src, text, at)
 }
 
 func (m *Manager) Approve(id, approvalID string, d driver.Decision, answers map[string]string) error {
@@ -1852,6 +1867,10 @@ func (m *Manager) forkAgent(ctx context.Context, from store.Agent, via, side str
 	if err := m.store.CopyEvents(from.ID, a.ID, fmt.Sprintf("Forked from %s: the conversation above is its, copied; this agent goes on from here, on its own.", cmp.Or(from.Handle, from.ID))); err != nil {
 		m.log.Printf("agent %s: its conversation: %v", a.ID, err)
 	}
+	// The images its copied conversation shows.
+	if err := m.store.CopyAttachments(from.ID, a.ID); err != nil {
+		m.log.Printf("agent %s: its images: %v", a.ID, err)
+	}
 	m.log.Printf("agent %s: forked from %s", a.ID, from.ID)
 	m.joinFork(a, from)
 	if _, err := m.ensureRuntime(a); err != nil {
@@ -2017,9 +2036,14 @@ func (m *Manager) deleteArchived(ctx context.Context, a store.Agent, purge bool)
 	} else if _, err := m.cli.Sync(ctx, iso.Container, shimproto.SyncRequest{Remove: []string{isolation.AgentStateDir(iso.Container, a.ID)}}); err != nil {
 		return "", err
 	}
+	images, err := m.store.Attachments(a.ID)
+	if err != nil {
+		return "", err
+	}
 	if err := m.store.DeleteAgent(a.ID); err != nil {
 		return "", err
 	}
+	m.dropImages(ctx, iso, images, purge)
 	m.log.Printf("agent %s: deleted (purge %v, kept %q)", a.ID, purge, kept)
 	return kept, nil
 }

@@ -564,7 +564,7 @@ func (p *printer) print(e event.Event) {
 		if l, ok := driver.ReadPeerLetter(e.Text); ok {
 			p.line("peer", "✉ from "+l.From+"\n"+l.Body)
 		} else {
-			p.line("you", e.Text)
+			p.line("you", event.WithImages(e.Text, len(e.Images)))
 		}
 	case event.KindAssistant:
 		p.line("agent", e.Text)

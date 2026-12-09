@@ -548,6 +548,13 @@ type Models struct {
 
 type Message struct {
 	Text string `json:"text"`
+	// Images go with Text, which may then be empty: PNG, JPEG, GIF or
+	// WebP, each its bytes (base64 in JSON).
+	Images []Image `json:"images,omitempty"`
+}
+
+type Image struct {
+	Data []byte `json:"data"`
 }
 
 // Sent is what came of a message. Done, for a message that was one of

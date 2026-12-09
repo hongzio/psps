@@ -5,6 +5,7 @@ package event
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -55,7 +56,10 @@ type Event struct {
 	Turn string `json:"turn,omitempty"`
 	Item string `json:"item,omitempty"`
 
-	Text     string    `json:"text,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Images, on a user message, are the images sent with it, each by the
+	// name psps keeps it under (its sha256 and extension).
+	Images   []string  `json:"images,omitempty"`
 	Status   Status    `json:"status,omitempty"`
 	Tool     *Tool     `json:"tool,omitempty"`
 	Approval *Approval `json:"approval,omitempty"`
@@ -63,6 +67,24 @@ type Event struct {
 	// Ephemeral events are delivered live but never stored: the complete
 	// message or tool result that follows them carries the same content.
 	Ephemeral bool `json:"ephemeral,omitempty"`
+}
+
+// WithImages is a message's text as a terminal shows it: the images that
+// came with it said after it, which it cannot draw.
+func WithImages(text string, n int) string {
+	note := ""
+	switch {
+	case n == 1:
+		note = "[1 image]"
+	case n > 1:
+		note = fmt.Sprintf("[%d images]", n)
+	default:
+		return text
+	}
+	if text == "" {
+		return note
+	}
+	return text + "\n" + note
 }
 
 type Tool struct {

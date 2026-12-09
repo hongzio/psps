@@ -71,6 +71,11 @@ func Run(ctx context.Context, p paths.Paths, logger *log.Logger) error {
 	m := NewManager(ctx, st, cli, pf.Client{Socket: pf.SocketPath, Owner: p.State}, logger)
 	m.SetProxies(services.Registry(), p.CredStore())
 	m.hostRoot = filepath.Join(p.State, "host")
+	m.attachDir = filepath.Join(p.Data, "attachments")
+	// An agent on the Mac reads its images here, given it at launch.
+	if err := os.MkdirAll(m.attachDir, 0o700); err != nil {
+		logger.Printf("images: %v", err)
+	}
 	if err := m.migrateEnvAccounts(); err != nil {
 		logger.Printf("moving tokens from isolation environments into accounts: %v", err)
 	}

@@ -427,6 +427,9 @@ func (m *Manager) workspace(iso string) (isoWorkspace, error) {
 		fmt.Fprintf(&b, "export %s=%s\n", k, shellQuote(v))
 	}
 	w.req.Files = append(w.req.Files, shimproto.SyncFile{Path: EnvFile, Mode: 0o644, Content: b.String()})
+	// The images' directory is there before an agent starts, which Claude
+	// is given as a directory of its own (launchArgv).
+	w.req.Files = append(w.req.Files, shimproto.SyncFile{Path: m.home + attachSub + "/.keep", Mode: 0o644, Agent: true})
 	if len(w.mcp) == 0 {
 		w.req.Remove = append(w.req.Remove, MCPFile)
 	} else {
@@ -463,9 +466,11 @@ func mcpConfig(servers []proxy.MCPServer, env []string) string {
 // variable. Neither tool's own configuration is touched, so turning a
 // service off leaves nothing behind in them. Claude is also given the
 // isolation's shared folders as directories of its own (--add-dir), so its
-// permission modes treat them as they do its workspace.
-func launchArgv(kind driver.Kind, argv []string, servers []proxy.MCPServer, shares []isolation.Mount) []string {
-	if len(argv) == 0 || (len(servers) == 0 && (len(shares) == 0 || kind != driver.Claude)) {
+// permission modes treat them as they do its workspace, and images, where
+// the images sent with messages are, so its Read tool opens one without
+// asking.
+func launchArgv(kind driver.Kind, argv []string, servers []proxy.MCPServer, shares []isolation.Mount, images string) []string {
+	if len(argv) == 0 || (len(servers) == 0 && ((len(shares) == 0 && images == "") || kind != driver.Claude)) {
 		return argv
 	}
 	switch kind {
@@ -473,6 +478,9 @@ func launchArgv(kind driver.Kind, argv []string, servers []proxy.MCPServer, shar
 		out := append([]string(nil), argv...)
 		for _, s := range shares {
 			out = append(out, "--add-dir", s.Target)
+		}
+		if images != "" {
+			out = append(out, "--add-dir", images)
 		}
 		if len(servers) > 0 {
 			out = append(out, "--mcp-config", MCPFile)

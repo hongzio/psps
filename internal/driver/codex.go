@@ -65,7 +65,7 @@ type codex struct {
 	calls    map[int64]string
 	turnID   string
 	pending  []*cxPending
-	queue    []string
+	queue    []Prompt
 	// sending: a turn/start is written but not yet seen in the log. It holds
 	// back the next queued message without claiming the agent is working.
 	sending bool
@@ -117,8 +117,8 @@ func (c *codex) State() State {
 		Usage: c.usage.shown()}
 }
 
-func (c *codex) Send(text string) {
-	c.queue = append(c.queue, text)
+func (c *codex) Send(text string, images ...string) {
+	c.queue = append(c.queue, Prompt{Text: text, Images: images})
 	if c.phase == cxNoAuth {
 		// The user may have logged in since. Auth is read at startup, so a
 		// fresh process is the reliable way to pick it up.
@@ -134,7 +134,7 @@ func (c *codex) Models() []Choice { return c.models }
 
 // Rewind drops the message's turn and every later one from the thread with
 // thread/revert; the process stays, and the message waits for the answer.
-func (c *codex) Rewind(src int64, text string) error {
+func (c *codex) Rewind(src int64, text string, images ...string) error {
 	if c.revert != "" || c.reverting != nil {
 		return errors.New("the agent is already going back to a message")
 	}
@@ -149,7 +149,7 @@ func (c *codex) Rewind(src int64, text string) error {
 		return errors.New("that message never started a codex turn, so there is nothing to go back from")
 	}
 	c.revert = c.prompts[i].at
-	c.queue = append(c.queue, text)
+	c.queue = append(c.queue, Prompt{Text: text, Images: images})
 	return nil
 }
 
@@ -357,16 +357,25 @@ func (c *codex) Next() [][]byte {
 	}
 	if c.phase == cxReady && !c.busy && !c.sending && !c.held && len(c.queue) > 0 && c.needDefaults() {
 		out = append(out, c.readConfig()...)
-	} else if c.phase == cxReady && !c.busy && !c.sending && !c.held && len(c.queue) > 0 && isCompact(c.queue[0]) {
+	} else if c.phase == cxReady && !c.busy && !c.sending && !c.held && len(c.queue) > 0 && isCompact(c.queue[0].Text) && len(c.queue[0].Images) == 0 {
 		c.queue = c.queue[1:]
 		out = append(out, c.call("thread/compact/start", map[string]any{"threadId": c.threadID}))
 		c.sending = true
 	} else if c.phase == cxReady && !c.busy && !c.sending && !c.held && len(c.queue) > 0 {
-		text := c.queue[0]
+		p := c.queue[0]
 		c.queue = c.queue[1:]
 		a := c.approval()
+		var input []any
+		if p.Text != "" || len(p.Images) == 0 {
+			input = append(input, map[string]any{"type": "text", "text": p.Text})
+		}
+		// Codex reads a local image itself, in the isolation, and makes a
+		// big one small enough to send.
+		for _, path := range p.Images {
+			input = append(input, map[string]any{"type": "localImage", "path": path})
+		}
 		params := map[string]any{"threadId": c.threadID,
-			"input":          []any{map[string]any{"type": "text", "text": text}},
+			"input":          input,
 			"approvalPolicy": a.Policy, "approvalsReviewer": a.Reviewer, "sandboxPolicy": a.SandboxPolicy}
 		if c.opts.Effort != "" {
 			params["effort"] = c.opts.Effort
@@ -471,19 +480,25 @@ func (c *codex) observeIn(rec shimproto.Record, m rpcMsg) []event.Event {
 				Input []struct {
 					Type string `json:"type"`
 					Text string `json:"text"`
+					Path string `json:"path"`
 				} `json:"input"`
 			}
 			json.Unmarshal(m.Params, &p)
-			var parts []string
+			var parts, images []string
 			for _, in := range p.Input {
-				if in.Type == "text" {
+				switch in.Type {
+				case "text":
 					parts = append(parts, in.Text)
+				case "localImage":
+					images = append(images, in.Path)
 				}
 			}
 			c.sending = false
 			c.prompts = append(c.prompts, prompt{src: rec.Seq})
 			c.userTurn()
-			return []event.Event{c.text(rec, event.KindUser, "", strings.Join(parts, "\n"))}
+			e := c.text(rec, event.KindUser, "", strings.Join(parts, "\n"))
+			e.Images = imageNames(images)
+			return []event.Event{e}
 		}
 	case m.Method == "" && m.hasID():
 		// Our answer to one of the server's requests.

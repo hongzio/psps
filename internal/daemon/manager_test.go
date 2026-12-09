@@ -122,7 +122,20 @@ func fakeCodex() {
 			tid := fmt.Sprintf("turn-%d", turns)
 			reply(m.ID, map[string]any{"turn": map[string]any{"id": tid, "status": "inProgress"}})
 			notify("turn/started", map[string]any{"threadId": thread, "turn": map[string]any{"id": tid}})
-			text := m.Params["input"].([]any)[0].(map[string]any)["text"].(string)
+			// An image is echoed by its name, after the text.
+			var text string
+			var images []string
+			for _, it := range m.Params["input"].([]any) {
+				switch x := it.(map[string]any); x["type"] {
+				case "text":
+					text = x["text"].(string)
+				case "localImage":
+					images = append(images, filepath.Base(x["path"].(string)))
+				}
+			}
+			if len(images) > 0 {
+				text += " +" + strings.Join(images, ",")
+			}
 			var earlier []string
 			for _, t := range history {
 				earlier = append(earlier, t.text)

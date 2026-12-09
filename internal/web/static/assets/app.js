@@ -144,6 +144,9 @@ const S = {
   // What is typed to each agent and not yet sent, kept in this browser so
   // that another agent, another page or a reload does not lose it.
   drafts: new Map((() => { try { const v = JSON.parse(localStorage.getItem('psps.drafts') || '{}'); return v && typeof v === 'object' ? Object.entries(v).filter(([, t]) => typeof t === 'string' && t) : [] } catch { return [] } })()),
+  // Images pasted, dropped or picked for each agent's next message, as
+  // { url (data:), b64, size }: in this page only, so a reload loses them.
+  images: new Map(),
   // What is picked and typed for a question an agent asks, by its ID.
   answering: {},
   es: null,
@@ -576,7 +579,7 @@ function apply(c, e) {
   // time is when the message began: an answer's first delta, not its end.
   const add = (en) => { en.src = e.src; en.time = e.time; c.entries.push(en); if (en.item) c.byItem.set(en.item, en); return en }
   switch (e.kind) {
-    case 'user': add({ kind: 'user', id: e.id, text: e.text || '' }); break
+    case 'user': add({ kind: 'user', id: e.id, text: e.text || '', images: e.images || [] }); break
     case 'delta': {
       let en = c.byItem.get(e.item)
       if (!en || en.kind !== 'assistant' || !en.live) en = add({ kind: 'assistant', item: e.item, live: true, text: '' })
@@ -675,7 +678,7 @@ function cancelEdit() {
 async function resend(a, en) {
   const ed = S.edit
   const text = ed?.text.trim()
-  if (!text || ed.sending) return
+  if ((!text && !en.images?.length) || ed.sending) return
   ed.sending = true
   renderConvo()
   const ok = await guarded(async () => { await api('POST', `/v1/agents/${encodeURIComponent(a.id)}/rewind`, { event: en.id, text }); return true })
@@ -1236,7 +1239,7 @@ function route() {
 }
 window.addEventListener('popstate', route)
 
-async function send(text) {
+async function send(text, images) {
   const id = S.sel
   // /btw: the drawer opens on its subagents at once, its fork taking a while.
   if (/^\/btw\s+\S/.test(text)) {
@@ -1245,9 +1248,9 @@ async function send(text) {
     if (!S.bmOpen) setBmOpen(true)
     else renderDrawer()
   }
-  await guarded(async () => {
+  return await guarded(async () => {
     // One of psps's own commands is done, not sent, and says what it did.
-    const r = await api('POST', `/v1/agents/${id}/messages`, { text })
+    const r = await api('POST', `/v1/agents/${id}/messages`, images?.length ? { text, images: images.map((im) => ({ data: im.b64 })) } : { text })
     // /btw: its subagent answers in the drawer.
     // A list asked for at the same time may win over this one's and not
     // have it yet: ask again until it is there.
@@ -1257,12 +1260,13 @@ async function send(text) {
         await refreshAgents()
       }
       openSub(r.agent)
-      return
+      return true
     }
     if (r.done) {
       toast(r.done)
       await refreshAgents()
     }
+    return true
   })
 }
 
@@ -3318,8 +3322,9 @@ function foldIn(box) {
   // Every measure first, then every change, so the layout is worked out once.
   const todo = []
   for (const b of box.querySelectorAll('[data-fold]')) {
+    // A message of images alone has no text to fold.
     const body = b.querySelector(':scope > .msg-body')
-    const w = body.clientWidth
+    const w = body?.clientWidth
     if (!w || foldWidth.get(b) === w) continue
     const lh = parseFloat(getComputedStyle(body).lineHeight) || 22.5
     todo.push([b, w, Math.round(body.scrollHeight / lh)])
@@ -3502,7 +3507,7 @@ function entryView(en, a, frozen) {
       const cm = cronMsg(en.text)
       if (cm) return h('div', { class: 'msg-cron' }, h('div', { class: 'who' }, icon('clock'), ` Cron #${cm.id}${cm.self ? ' (the agent\'s own)' : cm.by ? ` (set by ${cm.by})` : ''} · ${describeSchedule(cm.schedule)}`), h('div', { class: 'text' }, richText(cm.body)))
       if (!frozen && S.edit?.agent === a.id && S.edit.id === en.id) return editView(en, a)
-      const bubble = h('div', { class: 'msg-user text', 'data-fold': `${a.id}:${en.id || en.time}` }, h('div', { class: 'msg-body' }, richText(en.text)))
+      const bubble = h('div', { class: 'msg-user text', 'data-fold': `${a.id}:${en.id || en.time}` }, msgImages(en.images), en.text || !en.images?.length ? h('div', { class: 'msg-body' }, richText(en.text)) : null)
       // One copied from the agent forked (src below zero) is not its CLI's to go back to.
       const edit = !frozen && en.id && en.src > 0 && rewindable(a)
         ? h('button', { class: 'edit-msg', title: 'Edit and resend: the agent goes back to here', 'aria-label': 'Edit message', onclick: () => startEdit(a, en) }, icon('pencil'))
@@ -3602,12 +3607,13 @@ function editView(en, a) {
   const ok = rewindable(a)
   const note = !ok ? 'The agent is busy; resend once it is idle, or stop it.'
     : 'The agent forgets this message and everything after it; files stay as they are.' +
-      (gone ? ` That includes ${gone}, not sent again.` : '')
-  return h('div', { class: 'msg-edit' }, ta,
+      (gone ? ` That includes ${gone}, not sent again.` : '') +
+      (en.images?.length ? ` Its ${en.images.length === 1 ? 'image goes' : 'images go'} with it again.` : '')
+  return h('div', { class: 'msg-edit' }, msgImages(en.images), ta,
     h('div', { class: 'note' }, note),
     h('div', { class: 'actions' },
       h('button', { class: 'btn small', onclick: cancelEdit }, 'Cancel'),
-      h('button', { class: 'btn small primary', disabled: !ok || ed.sending || !ed.text.trim(), onclick: () => resend(a, en) }, ed.sending ? 'Sending…' : 'Resend')))
+      h('button', { class: 'btn small primary', disabled: !ok || ed.sending || (!ed.text.trim() && !en.images?.length), onclick: () => resend(a, en) }, ed.sending ? 'Sending…' : 'Resend')))
 }
 
 // approvalCard is what an agent asks to do (run a command, change files),
@@ -3978,17 +3984,45 @@ function composer(a) {
     ta.style.height = 'auto'
     ta.style.height = Math.min(ta.scrollHeight, 200) + 'px'
   }
+  let sending = false
   const submit = async () => {
     const text = ta.value.trim()
-    if (!text) return
-    ta.value = ''
-    setDraft(a.id, '')
-    grow()
-    await send(text)
+    const images = S.images.get(a.id) || []
+    if ((!text && !images.length) || sending) return
+    if (images.length) {
+      // Images take a while to go; they and the text stay until the
+      // message is in, so one refused loses nothing.
+      sending = true
+      wrap.classList.add('sending')
+      const ok = await send(text, images)
+      sending = false
+      wrap.classList.remove('sending')
+      if (!ok) return
+      if (S.images.get(a.id) === images) S.images.delete(a.id)
+      if (ta.value.trim() === text) { ta.value = ''; setDraft(a.id, ''); grow() }
+      renderTray(a)
+    } else {
+      ta.value = ''
+      setDraft(a.id, '')
+      grow()
+      await send(text)
+    }
     // Its first message names it; show that now, not at the next poll.
     if (!agentById(a.id)?.name) await guarded(refreshAgents)
   }
   ta.addEventListener('input', () => { setDraft(a.id, ta.value); grow() })
+  // An image on the clipboard goes with the message; text wins where both
+  // are, as a sheet's cells copied come with a picture of them too.
+  ta.addEventListener('paste', (e) => {
+    const dt = e.clipboardData
+    if (!dt || a.archived_at || (dt.getData('text/plain') && dt.getData('text/html'))) return
+    const files = [...dt.items].filter((it) => it.kind === 'file' && it.type.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean)
+    if (!files.length) return
+    e.preventDefault()
+    addImages(a, files)
+  })
+  const pick = h('input', { type: 'file', accept: imageTypes.join(','), multiple: true, hidden: true })
+  pick.addEventListener('change', () => { addImages(a, [...pick.files]); pick.value = '' })
   const done = completer(a, ta, submit)
   ta.addEventListener('keydown', (e) => {
     if (done.key(e)) return
@@ -4000,16 +4034,84 @@ function composer(a) {
     h('div', { id: 'settings-slot' }),
     h('div', { id: 'tasks-slot' }),
     h('div', { id: 'status-slot', class: 'status-line' }),
+    h('div', { id: 'images-slot', class: 'images-tray' }),
     h('div', { class: 'composer-row' },
       done.box,
       ta,
+      pick,
       h('button', {
-        class: 'icon-btn' + (S.settingsOpen ? ' on' : ''), 'aria-label': 'Agent settings', title: 'Agent settings',
+        class: 'icon-btn image-btn', 'aria-label': 'Add images', title: 'Add images (or paste or drop them)',
+        disabled: !!a.archived_at, onclick: () => pick.click(),
+      }, icon('image')),
+      h('button', {
+        class: 'icon-btn settings-btn' + (S.settingsOpen ? ' on' : ''), 'aria-label': 'Agent settings', title: 'Agent settings',
         disabled: !!a.archived_at, onclick: () => { S.settingsOpen = !S.settingsOpen; renderSettings(a) },
       }, icon('settings')),
       sendButton(a, ta, submit)))
-  queueMicrotask(() => { renderSettings(a); renderStatusLine() })
+  // Images dropped anywhere on the message box go with the message.
+  const dragged = (e) => !a.archived_at && [...(e.dataTransfer?.types || [])].includes('Files')
+  wrap.addEventListener('dragover', (e) => { if (!dragged(e)) return; e.preventDefault(); wrap.classList.add('dropping') })
+  wrap.addEventListener('dragleave', (e) => { if (!wrap.contains(e.relatedTarget)) wrap.classList.remove('dropping') })
+  wrap.addEventListener('drop', (e) => {
+    wrap.classList.remove('dropping')
+    if (!dragged(e)) return
+    e.preventDefault()
+    addImages(a, [...e.dataTransfer.files])
+  })
+  queueMicrotask(() => { renderSettings(a); renderStatusLine(); renderTray(a) })
   return wrap
+}
+
+// ---- Images for a message: kept in the page (S.images) until it goes,
+// shown above the message box, each with its own remove button.
+
+const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+const imageMax = 20 << 20
+const imagesMax = 10
+
+function readImage(file) {
+  return new Promise((ok, fail) => {
+    const r = new FileReader()
+    r.onload = () => ok({ url: r.result, b64: r.result.slice(r.result.indexOf(',') + 1), size: file.size })
+    r.onerror = () => fail(r.error || new Error('could not read the image'))
+    r.readAsDataURL(file)
+  })
+}
+
+async function addImages(a, files) {
+  const list = S.images.get(a.id) || []
+  const what = (f) => f.name && f.name !== 'image.png' ? f.name : 'The image'
+  for (const f of files) {
+    if (list.length >= imagesMax) { toast(`A message takes up to ${imagesMax} images`, true); break }
+    if (!imageTypes.includes(f.type)) { toast(`${what(f)} is not a PNG, JPEG, GIF or WebP image`, true); continue }
+    if (f.size > imageMax) { toast(`${what(f)} is ${(f.size / (1 << 20)).toFixed(1)} MiB; one may be up to ${imageMax >> 20} MiB`, true); continue }
+    const im = await guarded(() => readImage(f))
+    if (im) list.push(im)
+  }
+  if (list.length) S.images.set(a.id, list)
+  renderTray(a)
+  if (list.length && S.sel === a.id) document.querySelector('.composer textarea')?.focus()
+}
+
+function renderTray(a) {
+  const slot = document.getElementById('images-slot')
+  if (!slot || S.sel !== a.id) return
+  const list = S.images.get(a.id) || []
+  slot.replaceChildren(...list.map((im, i) => h('div', { class: 'tray-img', title: `${(im.size / 1024).toFixed(0)} KiB` },
+    h('img', { src: im.url, alt: `Image ${i + 1}` }),
+    h('button', {
+      type: 'button', class: 'tray-x', 'aria-label': `Remove image ${i + 1}`, title: 'Remove',
+      onclick: () => { list.splice(i, 1); if (!list.length) S.images.delete(a.id); renderTray(a) },
+    }, icon('x')))))
+}
+
+// msgImages are the images a message went with, each a link to it whole.
+function msgImages(names) {
+  if (!names?.length) return null
+  return h('div', { class: 'msg-images' }, ...names.map((n, i) => {
+    const src = `/v1/attachments/${encodeURIComponent(n)}`
+    return h('a', { href: src, target: '_blank', rel: 'noopener', title: 'Open the image' }, h('img', { src, alt: `Image ${i + 1}`, loading: 'lazy' }))
+  }))
 }
 
 // sendButton sends on a click; held down, it offers to put the message
@@ -4022,6 +4124,7 @@ function sendButton(a, ta, submit) {
   const outside = (e) => { if (!wrap.contains(e.target)) close() }
   const todo = (auto) => guarded(async () => {
     close()
+    if (S.images.get(a.id)?.length) { toast('A TODO keeps text only: send the images with a message, or remove them', true); return }
     const text = ta.value.trim()
     if (!text) { ta.focus(); return }
     await api('POST', `/v1/agents/${enc(a.id)}/todos`, { text, auto })
@@ -4458,7 +4561,7 @@ function renderSettings(a) {
   a = agentById(a.id) || a
   const slot = document.getElementById('settings-slot')
   if (!slot) return
-  document.querySelector('.composer .icon-btn')?.classList.toggle('on', S.settingsOpen)
+  document.querySelector('.composer .settings-btn')?.classList.toggle('on', S.settingsOpen)
   if (!S.settingsOpen) { slot.replaceChildren(); return }
   const o = a.options || {}
   const effort = dropdown(effortOptions(a.kind), { value: o.effort || '', label: 'Effort' })
@@ -6682,9 +6785,11 @@ const entryEvent = (en) => en.kind === 'user' ? en.id : en.kind === 'assistant' 
 
 // entryText is what a message says as shown: a mail's body, not its envelope.
 function entryText(en) {
-  if (en.kind === 'user') return letter(en.text)?.body ?? peerMsg(en.text)?.body ?? en.text
+  if (en.kind === 'user') return letter(en.text)?.body ?? peerMsg(en.text)?.body ?? (en.text || imagesLabel(en.images))
   return en.text
 }
+
+const imagesLabel = (names) => !names?.length ? '' : names.length === 1 ? '[1 image]' : `[${names.length} images]`
 
 function findEntry(c, ev) {
   for (const en of c.entries) {

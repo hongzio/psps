@@ -51,7 +51,7 @@ type claude struct {
 	// process. A subagent is among them while it runs, in the turn too.
 	tasks   []Task
 	tk      clTaskState
-	queue   []string
+	queue   []Prompt
 	pending []*clPending
 	stop    bool
 	// stopping: the turn running was told to stop, by an interrupt or a
@@ -204,6 +204,33 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// clImagesHead begins the text block that hands claude a message's images:
+// their paths, for its Read tool, which shows it an image and makes a big
+// one small enough to send. An @path would attach one without a tool call,
+// but claude leaves out, without a word, any file over 256 KB, as a
+// screenshot often is (measured on 2.1.327).
+const clImagesHead = "[psps: images with this message]"
+
+func clImagesNote(paths []string) string {
+	return clImagesHead + "\nYour operator attached these images to this message. Look at each with your Read tool before you answer:\n" + strings.Join(paths, "\n")
+}
+
+// clImages are the paths a message's images note names.
+func clImages(bs []clBlock) []string {
+	var out []string
+	for _, b := range bs {
+		if b.Type != "text" || !strings.HasPrefix(b.Text, clImagesHead) {
+			continue
+		}
+		for _, l := range strings.Split(b.Text, "\n") {
+			if strings.HasPrefix(l, "/") {
+				out = append(out, l)
+			}
+		}
+	}
+	return out
+}
+
 // clForkNote tells a fork (a /btw subagent too) that the session it was
 // copied from is still running. Claude, resuming a copy, says the
 // background tasks the copy shows running "didn't finish before the
@@ -267,7 +294,9 @@ func (c *claude) State() State {
 		Background: len(c.tasks), Tasks: c.withOutput(c.tasks), Ended: c.endedTasks(), Usage: c.usage.shown()}
 }
 
-func (c *claude) Send(text string) { c.queue = append(c.queue, text) }
+func (c *claude) Send(text string, images ...string) {
+	c.queue = append(c.queue, Prompt{Text: text, Images: images})
+}
 
 func (c *claude) Commands() []Command {
 	var out []Command
@@ -286,7 +315,7 @@ func (c *claude) Interrupt() { c.stop = true }
 // Rewind starts the next generation from the transcript entry the message
 // followed. That needs a new process, so a live one is replaced first, and
 // the message waits for the new one.
-func (c *claude) Rewind(src int64, text string) error {
+func (c *claude) Rewind(src int64, text string, images ...string) error {
 	if c.rewind != nil || c.going != nil {
 		return errors.New("the agent is already going back to a message")
 	}
@@ -306,7 +335,7 @@ func (c *claude) Rewind(src int64, text string) error {
 		rw.session = newUUID()
 	}
 	c.rewind = rw
-	c.queue = append(c.queue, text)
+	c.queue = append(c.queue, Prompt{Text: text, Images: images})
 	if c.alive {
 		c.restart = true
 	}
@@ -482,11 +511,21 @@ func (c *claude) Next() [][]byte {
 	}
 	// Claude queues user messages itself, so there is no need to hold one
 	// back until the previous turn ends.
-	for _, text := range c.queue {
-		var content any = text
+	for _, p := range c.queue {
+		var bs []map[string]any
 		if c.forkOf != "" && !c.noted {
 			c.noted = true
-			content = []map[string]any{{"type": "text", "text": clForkNote}, {"type": "text", "text": text}}
+			bs = append(bs, map[string]any{"type": "text", "text": clForkNote})
+		}
+		if p.Text != "" || len(p.Images) == 0 {
+			bs = append(bs, map[string]any{"type": "text", "text": p.Text})
+		}
+		if len(p.Images) > 0 {
+			bs = append(bs, map[string]any{"type": "text", "text": clImagesNote(p.Images)})
+		}
+		var content any = bs
+		if len(bs) == 1 && len(p.Images) == 0 {
+			content = p.Text
 		}
 		out = append(out, line(map[string]any{"type": "user",
 			"message": map[string]any{"role": "user", "content": content}}))
@@ -560,7 +599,7 @@ func blockText(raw json.RawMessage) string {
 	}
 	var parts []string
 	for _, b := range bs {
-		if b.Type == "text" && b.Text != clForkNote {
+		if b.Type == "text" && b.Text != clForkNote && !strings.HasPrefix(b.Text, clImagesHead) {
 			parts = append(parts, b.Text)
 		}
 	}
@@ -647,7 +686,10 @@ func (c *claude) observeIn(rec shimproto.Record, m clMessage) []event.Event {
 		c.taskSent(rec.Seq)
 		c.pendingTurns++
 		c.userTurn()
-		return []event.Event{c.text(rec, event.KindUser, "", blockText(msg.Content))}
+		e := c.text(rec, event.KindUser, "", blockText(msg.Content))
+		_, bs := blocks(msg.Content)
+		e.Images = imageNames(clImages(bs))
+		return []event.Event{e}
 	case "control_request":
 		var r struct {
 			Subtype string `json:"subtype"`

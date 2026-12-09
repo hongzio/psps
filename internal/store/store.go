@@ -167,7 +167,7 @@ func Open(path string) (*Store, error) {
 	// One writer is all SQLite allows anyway; a single connection turns
 	// contention into queueing instead of SQLITE_BUSY.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema + envSchema + accountSchema + mailSchema + cronSchema + todoSchema + bookmarkSchema + orderSchema + teamSchema + leadSchema + reviewSchema + jobSchema + iconSchema + guardSchema + watchSchema + teamWaitSchema + modelSchema + snapshotSchema + askSchema + routeSchema + kanbanSchema); err != nil {
+	if _, err := db.Exec(schema + envSchema + accountSchema + mailSchema + cronSchema + todoSchema + bookmarkSchema + orderSchema + teamSchema + leadSchema + reviewSchema + jobSchema + iconSchema + guardSchema + watchSchema + teamWaitSchema + modelSchema + snapshotSchema + askSchema + routeSchema + kanbanSchema + attachmentSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: schema: %w", err)
 	}
@@ -233,6 +233,7 @@ var added = []struct{ table, column, def string }{
 	{"jobs", "elapsed_s", "INTEGER NOT NULL DEFAULT 0"},
 	{"team_eval_runs", "elapsed_s", "INTEGER NOT NULL DEFAULT 0"},
 	{"kanban_cards", "num", "INTEGER NOT NULL DEFAULT 0"},
+	{"outbox", "images", "TEXT NOT NULL DEFAULT ''"},
 }
 
 func hasColumn(db interface {
@@ -751,7 +752,7 @@ func (s *Store) DeleteAgent(id string) error {
 		return err
 	}
 	for _, q := range []string{`DELETE FROM events WHERE agent = ?`, `DELETE FROM outbox WHERE agent = ?`, `DELETE FROM mail WHERE agent = ?`, `DELETE FROM crons WHERE agent = ?`, `DELETE FROM todos WHERE agent = ?`, `DELETE FROM ask_notes WHERE ask IN (SELECT id FROM asks WHERE agent = ?)`, `DELETE FROM asks WHERE agent = ?`,
-		`DELETE FROM spent WHERE agent = ?`, `DELETE FROM receipts WHERE agent = ?`, `DELETE FROM team_waits WHERE agent = ?`, `DELETE FROM snapshots WHERE agent = ?`, `DELETE FROM watches WHERE sender = ?1 OR target = ?1`, `DELETE FROM agents WHERE id = ?`} {
+		`DELETE FROM spent WHERE agent = ?`, `DELETE FROM receipts WHERE agent = ?`, `DELETE FROM team_waits WHERE agent = ?`, `DELETE FROM snapshots WHERE agent = ?`, `DELETE FROM attachments WHERE agent = ?`, `DELETE FROM watches WHERE sender = ?1 OR target = ?1`, `DELETE FROM agents WHERE id = ?`} {
 		if _, err := tx.Exec(q, id); err != nil {
 			return err
 		}
@@ -1113,6 +1114,8 @@ type Pending struct {
 	Text   string
 	After  int64
 	Rewind int64
+	// Images go with Text: each the path the agent's CLI reads it at.
+	Images []string
 }
 
 // AddPending records a message before anything tries to deliver it, so a
@@ -1123,16 +1126,40 @@ func (s *Store) AddPending(agentID, text string, after int64) (int64, error) {
 
 // AddRewind records a message that replaces the one at log Seq rewind.
 func (s *Store) AddRewind(agentID, text string, after, rewind int64) (int64, error) {
-	res, err := s.db.Exec(`INSERT INTO outbox (agent, text, after, rewind, created_at) VALUES (?, ?, ?, ?, ?)`,
-		agentID, text, after, rewind, ts(time.Now()))
+	return s.AddMessage(agentID, Pending{Text: text, After: after, Rewind: rewind}, nil)
+}
+
+// AddMessage records p (its ID aside) for agentID, and, in the same
+// transaction, that the agent holds the attachments names, the images p
+// carries by the names they are kept under.
+func (s *Store) AddMessage(agentID string, p Pending, names []string) (int64, error) {
+	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	defer tx.Rollback()
+	images := ""
+	if len(p.Images) > 0 {
+		b, _ := json.Marshal(p.Images)
+		images = string(b)
+	}
+	res, err := tx.Exec(`INSERT INTO outbox (agent, text, after, rewind, images, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		agentID, p.Text, p.After, p.Rewind, images, ts(time.Now()))
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if err := holdAttachments(tx, agentID, names); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 func (s *Store) Pending(agentID string) ([]Pending, error) {
-	rows, err := s.db.Query(`SELECT id, text, after, rewind FROM outbox WHERE agent = ? ORDER BY id`, agentID)
+	rows, err := s.db.Query(`SELECT id, text, after, rewind, images FROM outbox WHERE agent = ? ORDER BY id`, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -1140,8 +1167,14 @@ func (s *Store) Pending(agentID string) ([]Pending, error) {
 	var out []Pending
 	for rows.Next() {
 		var p Pending
-		if err := rows.Scan(&p.ID, &p.Text, &p.After, &p.Rewind); err != nil {
+		var images string
+		if err := rows.Scan(&p.ID, &p.Text, &p.After, &p.Rewind, &images); err != nil {
 			return nil, err
+		}
+		if images != "" {
+			if err := json.Unmarshal([]byte(images), &p.Images); err != nil {
+				return nil, fmt.Errorf("outbox %d: images: %w", p.ID, err)
+			}
 		}
 		out = append(out, p)
 	}

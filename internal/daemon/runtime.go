@@ -469,8 +469,8 @@ func (r *runtime) catchUpLocked() {
 	for _, m := range r.outbox {
 		// A rewind the log already shows (or one no longer possible)
 		// leaves the message to go as it is.
-		if m.Rewind == 0 || r.drv.Rewind(m.Rewind, m.Text) != nil {
-			r.drv.Send(m.Text)
+		if m.Rewind == 0 || r.drv.Rewind(m.Rewind, m.Text, m.Images...) != nil {
+			r.drv.Send(m.Text, m.Images...)
 		}
 	}
 	for id, d := range r.decisions {
@@ -587,7 +587,7 @@ func (r *runtime) kickLocked() {
 			}
 			d.SetWritableRoots(roots)
 		}
-		spec := shimproto.Spec{Argv: launchArgv(r.agent.Kind, r.drv.Command(), mcp, shares), Dir: r.agent.Workdir, Env: env}
+		spec := shimproto.Spec{Argv: launchArgv(r.agent.Kind, r.drv.Command(), mcp, shares, r.m.attachDirIn(r.agent.IsolationID)), Dir: r.agent.Workdir, Env: env}
 		client, id := r.client, r.agent.ID
 		go func() {
 			_, err := client.Start(r.ctx, id, spec)
@@ -633,7 +633,7 @@ func (r *runtime) sendLocked(text string) error {
 // rewind takes the agent back to before the user message at log Seq src and
 // sends text in its place, through the outbox like any message, so a daemon
 // that dies on the way still delivers it after the rewind.
-func (r *runtime) rewind(src int64, text string) error {
+func (r *runtime) rewind(src int64, text string, at attached) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.caughtUp {
@@ -643,17 +643,17 @@ func (r *runtime) rewind(src int64, text string) error {
 		return httpError{http.StatusConflict, errors.New("a message is still on its way to the agent; edit once it has arrived")}
 	}
 	after := max(r.lastSeen, r.agent.LastSrc)
-	id, err := r.m.store.AddRewind(r.agent.ID, text, after, src)
+	id, err := r.m.store.AddMessage(r.agent.ID, store.Pending{Text: text, After: after, Rewind: src, Images: at.paths}, at.names)
 	if err != nil {
 		return err
 	}
-	if err := r.drv.Rewind(src, text); err != nil {
+	if err := r.drv.Rewind(src, text, at.paths...); err != nil {
 		if derr := r.m.store.DeletePending(id); derr != nil {
 			r.m.log.Printf("agent %s: outbox: %v", r.agent.ID, derr)
 		}
 		return httpError{http.StatusConflict, err}
 	}
-	r.outbox = append(r.outbox, store.Pending{ID: id, Text: text, After: after, Rewind: src})
+	r.outbox = append(r.outbox, store.Pending{ID: id, Text: text, After: after, Rewind: src, Images: at.paths})
 	r.kickLocked()
 	return nil
 }

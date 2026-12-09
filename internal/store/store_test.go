@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -494,7 +495,7 @@ func TestMailWaitsInItsInboxAndLeavesItOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Out of the inbox and into the outbox, together.
-	if pend, _ := s.Pending("b1"); len(pend) != 1 || pend[0] != p || p.Text != "letter one" || p.After != 9 {
+	if pend, _ := s.Pending("b1"); len(pend) != 1 || !reflect.DeepEqual(pend[0], p) || p.Text != "letter one" || p.After != 9 {
 		t.Fatalf("outbox %+v, delivered %+v", pend, p)
 	}
 	if _, err := s.DeliverMail(next.ID, "letter one", 9); !errors.Is(err, ErrNotFound) {

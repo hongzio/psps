@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -266,12 +267,36 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", m.handleEvents)
 	mux.HandleFunc("GET /v1/changes", m.handleChanges)
 	mux.HandleFunc("POST /v1/agents/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxMessageBytes)
 		var req api.Message
 		if !decode(w, r, &req) {
 			return
 		}
-		v, err := m.Message(r.PathValue("id"), req.Text)
+		v, err := m.MessageWith(r.Context(), r.PathValue("id"), req)
 		reply(w, v, err)
+	})
+	// An image sent with a message, by the name it is kept under: the same
+	// bytes for good.
+	mux.HandleFunc("GET /v1/attachments/{name}", func(w http.ResponseWriter, r *http.Request) {
+		path, err := m.ImagePath(r.PathValue("name"))
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			reply(w, nil, fmt.Errorf("image %s: %w", r.PathValue("name"), store.ErrNotFound))
+			return
+		}
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", imageTypes[filepath.Ext(path)])
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		http.ServeContent(w, r, "", time.Time{}, f)
 	})
 	mux.HandleFunc("GET /v1/agents/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
 		v, err := m.Commands(r.PathValue("id"))

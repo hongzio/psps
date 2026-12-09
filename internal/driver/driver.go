@@ -169,6 +169,45 @@ const (
 	TaskShell = "shell"
 )
 
+// A Prompt is a message waiting to go to the agent: its text and the
+// images with it, each a path the agent's CLI reads. One with no images is
+// kept (in a snapshot) as its text alone, as prompts were before they had
+// images.
+type Prompt struct {
+	Text   string   `json:"text"`
+	Images []string `json:"images,omitempty"`
+}
+
+func (p Prompt) MarshalJSON() ([]byte, error) {
+	if len(p.Images) == 0 {
+		return json.Marshal(p.Text)
+	}
+	type plain Prompt
+	return json.Marshal(plain(p))
+}
+
+func (p *Prompt) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		*p = Prompt{}
+		return json.Unmarshal(b, &p.Text)
+	}
+	type plain Prompt
+	return json.Unmarshal(b, (*plain)(p))
+}
+
+// imageNames are the names images are kept under: the last element of
+// each path.
+func imageNames(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p[strings.LastIndexByte(p, '/')+1:]
+	}
+	return out
+}
+
 type Driver interface {
 	// Command is the process to start for the next generation.
 	Command() []string
@@ -178,13 +217,15 @@ type Driver interface {
 	// Next returns lines to write to the agent now. Call it only when caught
 	// up with the log; it never returns the same line twice.
 	Next() [][]byte
-	Send(text string)
+	// Send queues a message: text, and images, each the path of a file
+	// the agent's CLI can read, for it to see with the text.
+	Send(text string, images ...string)
 	// Rewind takes the conversation back to just before the user message
-	// the log carries at src and sends text in its place: the agent forgets
-	// that message and everything after it. Files stay as they are. Only an
-	// agent with nothing in flight goes back, and the log says when it did
-	// (a rewind event).
-	Rewind(src int64, text string) error
+	// the log carries at src and sends text (and images) in its place: the
+	// agent forgets that message and everything after it. Files stay as
+	// they are. Only an agent with nothing in flight goes back, and the log
+	// says when it did (a rewind event).
+	Rewind(src int64, text string, images ...string) error
 	// Approve decides a pending approval. answers are a question's (each
 	// question's text to its answer), required to accept one and refused
 	// for anything else.
