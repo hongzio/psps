@@ -97,8 +97,9 @@ func (m *Model) handleIsoKey(msg tea.KeyMsg) tea.Cmd {
 		name := textField("Name", "lowercase letters, digits, dashes", "")
 		mem := textField("Memory", "4G", "")
 		mem.text.SetValue("4G")
+		swap := textField("Swap", "e.g. 8G; empty: none", "")
 		rt := selectField("Runtime", []string{isolation.RuntimeKrun, isolation.RuntimeContainer}, "krun: libkrun, run by psps; container: Apple's, installed yourself")
-		p.mode, p.form = isoNew, &form{fields: []*field{name, mem, rt}}
+		p.mode, p.form = isoNew, &form{fields: []*field{name, mem, swap, rt}}
 		name.focus(true)
 	case ok && k.Is(msg, "iso_env"):
 		key := textField("Variable", "e.g. CLAUDE_CODE_OAUTH_TOKEN", "")
@@ -176,14 +177,14 @@ func (m *Model) handleIsoFormKey(msg tea.KeyMsg) tea.Cmd {
 	be := m.be
 	switch p.mode {
 	case isoNew:
-		name, mem, rt := p.form.fields[0].value(), p.form.fields[1].value(), p.form.fields[2].value()
+		name, mem, swap, rt := p.form.fields[0].value(), p.form.fields[1].value(), p.form.fields[2].value(), p.form.fields[3].value()
 		if name == "" {
 			m.setFlash("a name is required", true)
 			return nil
 		}
 		p.mode, p.form, p.busy = isoList, nil, "creating "+name+"… (the first isolation builds the image; a few minutes)"
 		return m.do("isolation "+name+" is up; log an agent in with "+m.keys.Label("iso_login"), true, func(ctx context.Context) error {
-			_, err := be.CreateIsolation(ctx, api.CreateIsolation{Name: name, Memory: mem, Runtime: rt})
+			_, err := be.CreateIsolation(ctx, api.CreateIsolation{Name: name, Memory: mem, Swap: swap, Runtime: rt})
 			return err
 		})
 	case isoSettings:

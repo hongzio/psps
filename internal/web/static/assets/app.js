@@ -182,7 +182,7 @@ const S = {
   accountKinds: [],
   // The New isolation form: what is typed, the one being created, and why
   // the last one was not.
-  isoDraft: { name: '', memory: '4G', fence: true, runtime: 'krun' },
+  isoDraft: { name: '', memory: '4G', swap: '', fence: true, runtime: 'krun' },
   acctDraft: { name: '', kind: null, secret: '' },
   isoCreating: null,
   isoCreateError: null,
@@ -5156,6 +5156,7 @@ function newIsolationView() {
   const busy = !!S.isoCreating
   const name = h('input', { placeholder: 'name', autocomplete: 'off', value: d.name, disabled: busy })
   const memory = h('input', { value: d.memory, disabled: busy })
+  const swap = h('input', { value: d.swap, placeholder: 'none', autocomplete: 'off', disabled: busy })
   const fence = h('input', { type: 'checkbox', checked: d.fence, disabled: busy })
   const runtime = h('select', { disabled: busy },
     h('option', { value: 'krun', selected: d.runtime !== 'container' }, 'krun (libkrun; gives freed memory back to the Mac)'),
@@ -5163,6 +5164,7 @@ function newIsolationView() {
   runtime.addEventListener('change', () => { d.runtime = runtime.value })
   name.addEventListener('input', () => { d.name = name.value })
   memory.addEventListener('input', () => { d.memory = memory.value })
+  swap.addEventListener('input', () => { d.swap = swap.value })
   fence.addEventListener('change', () => { d.fence = fence.checked })
   const create = h('button', { class: 'btn primary', disabled: busy },
     busy ? `Creating ${S.isoCreating}… (building its image first when psps has changed)` : 'Create isolation')
@@ -5174,8 +5176,8 @@ function newIsolationView() {
     renderIsolations()
     let made = false
     try {
-      await api('POST', '/v1/isolations', { name: n, memory: d.memory.trim(), fence: d.fence ? 'on' : 'off', runtime: d.runtime })
-      S.isoDraft = { name: '', memory: '4G', fence: true, runtime: d.runtime }
+      await api('POST', '/v1/isolations', { name: n, memory: d.memory.trim(), swap: d.swap.trim(), fence: d.fence ? 'on' : 'off', runtime: d.runtime })
+      S.isoDraft = { name: '', memory: '4G', swap: '', fence: true, runtime: d.runtime }
       toast(`Isolation ${n} created`)
       made = true
     } catch (x) {
@@ -5195,8 +5197,9 @@ function newIsolationView() {
     h('p', { class: 'note' }, 'Each runs in its own VM, fenced off the Mac and the LAN, with internet access.'),
     h('div', { class: 'row spaced' },
       h('div', { class: 'field' }, h('label', null, 'Name'), name),
+      h('div', { class: 'field' }, h('label', null, 'Runtime'), runtime),
       h('div', { class: 'field' }, h('label', null, 'Memory'), memory),
-      h('div', { class: 'field' }, h('label', null, 'Runtime'), runtime)),
+      h('div', { class: 'field' }, h('label', null, 'Swap'), swap, h('span', { class: 'hint' }, 'Like 8G, a swap file in the VM. Empty: none.'))),
     h('label', { class: 'check' }, fence, 'Network fence (agents start only behind a verified fence)'),
     S.isoCreateError ? h('p', { class: 'form-error' }, S.isoCreateError) : null,
     h('div', { class: 'actions' }, create),

@@ -57,6 +57,8 @@ type fakeBackend struct {
 	choiceAsks []string
 	// updates are the isolation settings sent, as "name name=… cpus=… memory=…".
 	updates []string
+	// isosMade are the isolations asked for.
+	isosMade []api.CreateIsolation
 	// deleted are the agents deleted, as "id purge=…".
 	deleted []string
 	// taskOut is what TaskOutput answers, by "task file"; taskReads the
@@ -253,7 +255,10 @@ func (f *fakeBackend) Follow(ctx context.Context, id string, after int64, fn fun
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (f *fakeBackend) CreateIsolation(context.Context, api.CreateIsolation) (api.Isolation, error) {
+func (f *fakeBackend) CreateIsolation(_ context.Context, req api.CreateIsolation) (api.Isolation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.isosMade = append(f.isosMade, req)
 	return api.Isolation{}, nil
 }
 func (f *fakeBackend) UpdateIsolation(_ context.Context, name string, req api.UpdateIsolation) (api.Isolation, error) {
@@ -702,6 +707,24 @@ func TestAnAgentGetsAnIDOfItsOwnAndGivesItBack(t *testing.T) {
 	}
 	if !strings.Contains(h.m.View(), "codex · dev · bbbb") {
 		t.Fatalf("header:\n%s", h.m.View())
+	}
+}
+
+func TestNewIsolationFormSendsItsSwap(t *testing.T) {
+	h := newHarness(t)
+	h.key("ctrl+g")
+	h.key("n")
+	if v := h.m.View(); !strings.Contains(v, "New isolation") || !strings.Contains(v, "Swap") {
+		t.Fatalf("new isolation form:\n%s", v)
+	}
+	h.typeText("scratch")
+	h.key("enter") // to memory, 4G kept
+	h.key("enter") // to swap
+	h.typeText(" 8G ")
+	h.key("ctrl+s")
+	want := api.CreateIsolation{Name: "scratch", Memory: "4G", Swap: "8G", Runtime: "krun"}
+	if len(h.be.isosMade) != 1 || h.be.isosMade[0] != want {
+		t.Fatalf("created %+v, want %+v", h.be.isosMade, want)
 	}
 }
 
