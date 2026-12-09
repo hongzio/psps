@@ -18,19 +18,24 @@ import "time"
 // proxies need; 3 lets the tunnel connect the daemon to the isolation's own
 // loopback, which forwarded ports need; 4 opens 3030 (Linear's) as well; 5
 // syncs binary files and prunes what a skill no longer has; 6 manages paths
-// named psps as well as gero, gero's name before; 7 opens 3031 (KIS's).
-const Version = "7"
+// named psps as well as gero, gero's name before; 7 opens 3031 (KIS's); 8
+// mounts a krun VM's shared folders nosuid,nodev.
+const Version = "8"
 
 // ProxiesVersion and ForwardsVersion are the first shims that serve the
 // credential proxies and forwarded ports, SkillsVersion the first that
 // syncs the operator's skills whole: an isolation whose image predates one
 // goes without it until `psps iso upgrade`. RenameVersion is the first that
 // writes psps-* skills: one before has its skills under gero-* still.
+// SharesVersion is the first that mounts a krun VM's shared folders
+// nosuid: only its image's VMs show the files there as the agent's own
+// (krun.Share.AsCaller), which makes a writable share writable by agents.
 const (
 	ProxiesVersion  = "2"
 	ForwardsVersion = "3"
 	SkillsVersion   = "5"
 	RenameVersion   = "6"
+	SharesVersion   = "8"
 )
 
 // Dir says which stream a Record came from.

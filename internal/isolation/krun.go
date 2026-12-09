@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hongzio/psps/internal/krun"
+	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/vmexec"
 	"golang.org/x/sys/unix"
 )
@@ -94,6 +95,9 @@ func (k Krun) layerCache(digest string) string {
 type krunImage struct {
 	Env        []string `json:"env"`
 	Entrypoint []string `json:"entrypoint"`
+	// Shim is the shimproto.Version of the psps-shim in it; "" for an
+	// image built before images said.
+	Shim string `json:"shim,omitempty"`
 }
 
 // Running is whether the VM's process is up: it holds its lock while it
@@ -300,12 +304,7 @@ func (k Krun) create(ctx context.Context, s Spec, dns []string) error {
 		ExecSocket: k.execSocket(s.Container), Console: k.consoleLog(s.Container),
 		Hostname: s.Container, Fence: s.Fence, DNS: dns,
 	}
-	cfg.Share = []krun.Share{{Tag: vmexec.InitTag, Path: initDir, ReadOnly: true}}
-	for i, m := range s.Mounts {
-		tag := "share" + strconv.Itoa(i)
-		cfg.Share = append(cfg.Share, krun.Share{Tag: tag, Path: m.Source, ReadOnly: m.ReadOnly})
-		init.Shares = append(init.Shares, vmexec.InitShare{Tag: tag, Dir: m.Target, ReadOnly: m.ReadOnly})
-	}
+	cfg.Share, init.Shares = krunShares(initDir, s.Mounts, img.Shim != "" && img.Shim >= shimproto.SharesVersion)
 	cfg.Args = []string{"vm-init"}
 	if err := os.Mkdir(initDir, 0o700); err != nil {
 		return err
@@ -320,6 +319,23 @@ func (k Krun) create(ctx context.Context, s Spec, dns []string) error {
 		return err
 	}
 	return k.start(ctx, s.Container)
+}
+
+// krunShares are a VM's shared directories: psps's own init directory, as
+// libkrun keeps any, and the Mac's folders of mounts; and where vm-init
+// mounts each of the latter. asCaller, for an image whose shim mounts them
+// nosuid, shows each file there as the agent's own (krun.Share.AsCaller),
+// so that a writable one is writable by it; an older image's VM keeps the
+// Mac's owner, whom only root in the VM can write as.
+func krunShares(initDir string, mounts []Mount, asCaller bool) ([]krun.Share, []vmexec.InitShare) {
+	shares := []krun.Share{{Tag: vmexec.InitTag, Path: initDir, ReadOnly: true}}
+	var in []vmexec.InitShare
+	for i, m := range mounts {
+		tag := "share" + strconv.Itoa(i)
+		shares = append(shares, krun.Share{Tag: tag, Path: m.Source, ReadOnly: m.ReadOnly, AsCaller: asCaller})
+		in = append(in, vmexec.InitShare{Tag: tag, Dir: m.Target, ReadOnly: m.ReadOnly})
+	}
+	return shares, in
 }
 
 func writeJSON(path string, v any) error {

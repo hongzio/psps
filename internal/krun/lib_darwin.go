@@ -39,6 +39,7 @@ type lib struct {
 	addDisk            func(uint32, string, string, bool) int32
 	setRootDiskRemount func(uint32, string, string, string) int32
 	addVirtiofs3       func(uint32, string, string, uint64, bool) int32
+	addVirtiofs4       func(uint32, string, string, uint64, bool, uint32) int32
 	addNetUnixgram     func(uint32, *byte, int32, *byte, uint32, uint32) int32
 	setExec            func(uint32, string, **byte, **byte) int32
 	setWorkdir         func(uint32, string) int32
@@ -80,6 +81,7 @@ func load() (*lib, error) {
 			"krun_add_disk":                             &l.addDisk,
 			"krun_set_root_disk_remount":                &l.setRootDiskRemount,
 			"krun_add_virtiofs3":                        &l.addVirtiofs3,
+			"krun_add_virtiofs4":                        &l.addVirtiofs4,
 			"krun_add_net_unixgram":                     &l.addNetUnixgram,
 			"krun_set_exec":                             &l.setExec,
 			"krun_set_workdir":                          &l.setWorkdir,

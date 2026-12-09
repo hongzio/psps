@@ -16,6 +16,7 @@ import (
 	"github.com/hongzio/psps/internal/api"
 	"github.com/hongzio/psps/internal/isolation"
 	"github.com/hongzio/psps/internal/proxy"
+	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/store"
 )
 
@@ -197,7 +198,36 @@ func (m *Manager) verifyMounts(ctx context.Context, iso store.Isolation) []api.V
 	default:
 		cs = append(cs, pass("its shares are mounted", api.SevConfig, describeMounts(want)))
 	}
+	if c, ok := sharesWritable(iso, want, m.shimVersion(iso.ID)); ok {
+		cs = append(cs, c)
+	}
 	return cs
+}
+
+// sharesWritable checks that a krun isolation's agents can write its
+// writable shares: only a VM of an image whose shim is SharesVersion or
+// later shows the files there as theirs, and before it only root in the
+// VM can write them. An unknown shim is taken to be current; ok is false
+// where there is nothing to check.
+func sharesWritable(iso store.Isolation, want []isolation.Mount, shim string) (c api.VerifyCheck, ok bool) {
+	if !isolation.IsKrun(iso.Container) {
+		return c, false
+	}
+	var rw []string
+	for _, w := range want {
+		if !w.ReadOnly {
+			rw = append(rw, w.Target)
+		}
+	}
+	if len(rw) == 0 {
+		return c, false
+	}
+	const check = "its writable shares are writable by agents"
+	if shim != "" && shim < shimproto.SharesVersion {
+		return fail(check, api.SevConfig, strings.Join(rw, ", "), "only by root in it",
+			"its image predates agents writing a shared folder in a krun VM; `psps iso upgrade "+iso.Name+"` gives them that"), true
+	}
+	return pass(check, api.SevConfig, strings.Join(rw, ", ")), true
 }
 
 // verifyServices covers each exposed proxy: that the tunnel carries its

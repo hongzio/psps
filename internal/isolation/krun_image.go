@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/hongzio/psps/internal/krun"
+	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/vmexec"
 	"golang.org/x/sys/unix"
 )
@@ -207,7 +208,7 @@ func (k Krun) build(ctx context.Context, ref string, dns []string, progress io.W
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%w\n%s", err, tb.String())
 	}
-	img := krunImage{Env: base.Env, Entrypoint: df.Entrypoint}
+	img := krunImage{Env: base.Env, Entrypoint: df.Entrypoint, Shim: shimproto.Version}
 	if len(img.Entrypoint) == 0 {
 		img.Entrypoint = base.Entrypoint
 	}

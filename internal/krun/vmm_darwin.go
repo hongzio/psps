@@ -17,6 +17,8 @@ const (
 	netFeatures   = 1<<0 | 1<<1 | 1<<7 | 1<<10 | 1<<11 | 1<<14
 	netFlagDHCP   = 1 << 1
 	freePageFresh = 1 // KRUN_FREE_PAGE_REPORTING_MODE_REPLACE
+	// semanticsSimplified is KRUN_SEMANTICS_LINUX_SIMPLIFIED (Share.AsCaller).
+	semanticsSimplified = 1
 )
 
 // Run runs the VM dir's config describes, in this process: it returns only
@@ -86,7 +88,13 @@ func start(cfg Config) error {
 		}
 	}
 	for _, s := range cfg.Share {
-		if err := check("share "+s.Path, l.addVirtiofs3(ctx, s.Tag, s.Path, 0, s.ReadOnly)); err != nil {
+		var r int32
+		if s.AsCaller {
+			r = l.addVirtiofs4(ctx, s.Tag, s.Path, 0, s.ReadOnly, semanticsSimplified)
+		} else {
+			r = l.addVirtiofs3(ctx, s.Tag, s.Path, 0, s.ReadOnly)
+		}
+		if err := check("share "+s.Path, r); err != nil {
 			return err
 		}
 	}

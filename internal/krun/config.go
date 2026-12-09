@@ -43,6 +43,14 @@ type Share struct {
 	Tag      string `json:"tag"`
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// AsCaller shows each file as owned by whoever in the VM asks, and
+	// keeps its permission bits in the Mac's file itself, as Apple's
+	// container does: an agent, whose uid is not the Mac user's, then
+	// reads and (unless ReadOnly) writes it. Without it, the Mac's owner
+	// (501) is enforced against the VM's users, and permission changes
+	// made in the VM are kept in extended attributes. libkrun's
+	// KRUN_SEMANTICS_LINUX_SIMPLIFIED, or LINUX_COMPLETE.
+	AsCaller bool `json:"as_caller,omitempty"`
 }
 
 // The VM's network, as the user-mode stack gives it.

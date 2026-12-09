@@ -13,6 +13,8 @@ import (
 	"github.com/hongzio/psps/internal/isolation"
 	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/shareproxy"
+	"github.com/hongzio/psps/internal/shimproto"
+	"github.com/hongzio/psps/internal/store"
 )
 
 // shareEnv is the test isolation with share as its one service, over a
@@ -265,5 +267,27 @@ func TestVerifyTellsAShareWhoseFolderWentFromABreach(t *testing.T) {
 	v, _ = m.Verify(ctx, "dev")
 	if cs := checkNamed(v, "no Mac directory mounted in the isolation"); len(cs) != 1 || cs[0].OK || cs[0].Severity != api.SevIsolation {
 		t.Fatalf("%+v", cs)
+	}
+}
+
+// A krun isolation whose image predates agents writing its shares says so,
+// and how to change that.
+func TestVerifySaysWhenAgentsCannotWriteAKrunShare(t *testing.T) {
+	krunIso := store.Isolation{Name: "dev", Container: isolation.KrunName("i1dev")}
+	rw := []isolation.Mount{{Target: "/shared/ro", ReadOnly: true}, {Target: "/shared/out"}}
+	c, ok := sharesWritable(krunIso, rw, "7")
+	if !ok || c.OK || c.Severity != api.SevConfig || c.Expected != "/shared/out" || !strings.Contains(c.Detail, "psps iso upgrade dev") {
+		t.Fatalf("old shim: %+v %v", c, ok)
+	}
+	for _, shim := range []string{shimproto.SharesVersion, ""} {
+		if c, ok := sharesWritable(krunIso, rw, shim); !ok || !c.OK {
+			t.Fatalf("shim %q: %+v %v", shim, c, ok)
+		}
+	}
+	if _, ok := sharesWritable(krunIso, rw[:1], "7"); ok {
+		t.Fatal("checked with no writable share")
+	}
+	if _, ok := sharesWritable(store.Isolation{Name: "dev", Container: testCtr}, rw, "7"); ok {
+		t.Fatal("checked an isolation of Apple's container")
 	}
 }

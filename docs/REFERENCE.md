@@ -1717,7 +1717,14 @@ It is a hole in the isolation, kept small:
   deletes what it likes, and on the Mac all of it is your own (measured).
   Whatever runs from that folder on the Mac — git hooks, `.envrc`, scripts,
   a Makefile — is then the agents' to write. A link an agent makes there is
-  a real one on the Mac, to the Mac's paths.
+  a real one on the Mac, to the Mac's paths, and a mode it sets is the Mac
+  file's own, a setuid bit too (a program anyone on the Mac runs as you).
+  In a krun VM every file there shows as owned by whoever looks, so the
+  folder is mounted `nosuid,nodev`: without it a setuid file an agent made
+  ran as root in the VM once root had looked at it (measured). A krun
+  isolation whose image is older than that keeps the Mac's owner, and only
+  root in it can write there; `psps iso verify` says so, and
+  `psps iso upgrade` lets its agents write.
 - **Only a folder in your home folder**, and never the home folder itself, a
   dot folder in it (`~/.ssh`, `~/.aws`, `~/.config`…), `~/Library`, or psps's
   own directories; links are followed before that is checked, and again

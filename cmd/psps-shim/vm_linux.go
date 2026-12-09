@@ -59,9 +59,12 @@ func vmInit(args []string) error {
 		}
 	}
 	for _, s := range spec.Shares {
-		var flags uintptr
+		// nosuid: a file there shows as owned by whoever asks
+		// (krun.Share.AsCaller), so a setuid one an agent made would run
+		// as root once root had looked at it (measured: 40 of 1661 runs).
+		var flags uintptr = unix.MS_NOSUID | unix.MS_NODEV
 		if s.ReadOnly {
-			flags = unix.MS_RDONLY
+			flags |= unix.MS_RDONLY
 		}
 		if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 			return err
