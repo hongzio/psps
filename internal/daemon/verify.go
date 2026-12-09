@@ -128,6 +128,13 @@ func (m *Manager) verifyMounts(ctx context.Context, iso store.Isolation) []api.V
 	for _, w := range want {
 		expected[w.Target] = w
 	}
+	// What the container was started with: a share among them whose folder
+	// has gone since (an ejected disk) is still mounted, and is psps's own.
+	have, haveErr := m.cli.Mounts(ctx, iso.Container)
+	started := map[string]isolation.Mount{}
+	for _, h := range have {
+		started[h.Target] = h
+	}
 	seen := map[string]bool{}
 	var bad, shown []string
 	for _, line := range strings.Split(out, "\n") {
@@ -141,7 +148,10 @@ func (m *Manager) verifyMounts(ctx context.Context, iso store.Isolation) []api.V
 			}
 			ro := slices.Contains(strings.Split(f[3], ","), "ro")
 			w, ok := expected[f[1]]
+			h, was := started[f[1]]
 			switch {
+			case !ok && was && (ro || !h.ReadOnly):
+				shown = append(shown, f[1]+" (left out since it started)")
 			case !ok:
 				bad = append(bad, f[1]+" ("+f[2]+")")
 			case w.ReadOnly && !ro:
@@ -170,7 +180,7 @@ func (m *Manager) verifyMounts(ctx context.Context, iso store.Isolation) []api.V
 			off = append(off, w.Target)
 		}
 	}
-	if have, err := m.cli.Mounts(ctx, iso.Container); err == nil {
+	if haveErr == nil {
 		for _, h := range have {
 			if w, ok := expected[h.Target]; ok && w.Source != h.Source {
 				return append(cs, fail("each share is the folder it was shared as", api.SevIsolation, w.Source, h.Source,

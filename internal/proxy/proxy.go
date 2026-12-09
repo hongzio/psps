@@ -45,6 +45,9 @@ type View struct {
 	// Isolation is the isolation's name as it is now, for what is said to
 	// people.
 	Isolation string
+	// Runtime is the isolation's runtime (isolation.RuntimeKrun or
+	// RuntimeContainer); "" for the Mac itself.
+	Runtime string
 	// Enabled is whether the service is exposed to the isolation at all.
 	Enabled  bool
 	Exposure store.Exposure

@@ -1724,6 +1724,18 @@ It is a hole in the isolation, kept small:
   whenever a container starts with the folder. Desktop, Documents and
   Downloads are refused as well: macOS keeps the container runtime out of
   them and the VM does not start ("Operation not permitted").
+- **Or a folder on another disk, for krun isolations only.** A disk mounted
+  under `/Volumes` — an external drive, all of it or a folder of it — is
+  known by its volume UUID, kept with the env: another disk of the same
+  name mounts at the same path, and is left out rather than shared. A Time
+  Machine disk (it holds copies of your home folder, keys included), a
+  hidden volume, one with no UUID (a network share) and one whose files
+  cannot be opened by their IDs (exFAT, FAT, NTFS: libkrun's virtiofs opens
+  them through `/.vol`, and the VM would see nothing) are refused. Apple's
+  container is not given one: it has not been tried with such a disk.
+  Ejecting the disk is not prevented while an isolation has it: inside,
+  the folder is gone ("No such file or directory"), `psps iso verify` says
+  the share is left out, and the next start goes without it.
 
 `container` mounts a folder only when it starts a VM, so turning a share on
 or off for an isolation, or changing an exposed one, replaces its container,

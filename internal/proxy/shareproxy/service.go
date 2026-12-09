@@ -17,9 +17,17 @@
 //     or psps's own directories. Desktop, Documents and Downloads are
 //     refused too: macOS keeps the container runtime out of them, and the
 //     VM would not start (measured: "Operation not permitted").
+//   - or a folder on another disk, mounted under /Volumes (an external
+//     drive's, all of it or a folder of it), known by the disk's volume
+//     UUID: another disk of the same name mounts at the same path, and is
+//     not the one that was shared. A Time Machine disk is never shared (it
+//     holds copies of the home folder, keys included), nor a hidden volume
+//     or one with no UUID (a network share). Only a krun isolation is given
+//     one: Apple's container has not been tried with such a disk.
 //
 // The folder is checked again whenever a container is started with it: one
-// that has gone, or has been replaced by a link elsewhere, is left out.
+// that has gone, has been replaced by a link elsewhere, or is on another
+// disk now, is left out.
 //
 // container mounts a folder only when it starts a container, so turning a
 // share on or off, or changing its folder, replaces the isolation's
@@ -35,6 +43,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/hongzio/psps/internal/creds"
@@ -50,14 +59,32 @@ const Name = "share"
 type Env struct {
 	Path      string `json:"path"`
 	ReadWrite bool   `json:"read_write"`
+	// VolumeUUID is the disk's a folder under /Volumes is on, as it was
+	// when the env was defined; set by Normalize, never by hand.
+	VolumeUUID string `json:"volume_uuid,omitempty"`
 }
 
-// Service is share. Home and Protected are what a folder is checked
-// against; empty, they are the user's home folder and psps's own
-// directories.
+// Service is share. Home, Protected and Volumes are what a folder is
+// checked against; empty, they are the user's home folder, psps's own
+// directories and /Volumes. Volume says which disk a folder is on; nil
+// asks the Mac.
 type Service struct {
 	Home      string
 	Protected []string
+	Volumes   string
+	Volume    func(dir string) (Volume, error)
+}
+
+// Volume is the disk a folder is on: where it is mounted, its filesystem,
+// its volume UUID ("" if it has none), whether Time Machine backs up to it,
+// and whether its files can be opened by their IDs (/.vol/DEV/INODE), as
+// libkrun's virtiofs opens them: exFAT's, for one, cannot.
+type Volume struct {
+	Mount       string
+	FS          string
+	UUID        string
+	TimeMachine bool
+	FileIDs     bool
 }
 
 func (Service) Name() string { return Name }
@@ -69,7 +96,7 @@ func (Service) Summary() string {
 func (Service) Fields() []proxy.Field {
 	return []proxy.Field{
 		{Key: "path", Kind: proxy.String, Flag: "path", Metavar: "DIR", Path: true,
-			Help: "the Mac's folder: inside your home folder, not a dot folder, Library, Desktop, Documents or Downloads (required)"},
+			Help: "the Mac's folder: inside your home folder, not a dot folder, Library, Desktop, Documents or Downloads; or on a disk under /Volumes, for krun isolations (required)"},
 		{Key: "read_write", Kind: proxy.Bool, Flag: "read-write", Neg: "read-only",
 			Help: "let agents change and delete what is in it, as you (default read-only)"},
 	}
@@ -79,17 +106,24 @@ func (Service) Settings() []proxy.Field                { return nil }
 func (Service) NormalizeSettings(map[string]any) error { return nil }
 
 func (s Service) Normalize(name string, env map[string]any) ([]string, error) {
-	path, err := s.resolve(proxy.StringOr(env, "path", ""))
+	path, vol, err := s.resolve(proxy.StringOr(env, "path", ""))
 	if err != nil {
 		return nil, err
 	}
 	rw, _ := env["read_write"].(bool)
 	env["path"], env["read_write"] = path, rw
-	if rw {
-		return []string{fmt.Sprintf("%s is shared read-write: agents in an isolation that has it can change and delete anything in it, as you, "+
-			"and what they put there (a git hook, a script) runs on this Mac when something there runs it", path)}, nil
+	delete(env, "volume_uuid")
+	var warnings []string
+	if vol.Mount != "" {
+		env["volume_uuid"] = vol.UUID
+		warnings = append(warnings, fmt.Sprintf("%s is on the disk at %s (volume UUID %s): only a krun isolation is given it, "+
+			"and only while that disk is the one mounted there", path, vol.Mount, vol.UUID))
 	}
-	return nil, nil
+	if rw {
+		warnings = append(warnings, fmt.Sprintf("%s is shared read-write: agents in an isolation that has it can change and delete anything in it, as you, "+
+			"and what they put there (a git hook, a script) runs on this Mac when something there runs it", path))
+	}
+	return warnings, nil
 }
 
 func (s Service) home() string {
@@ -98,6 +132,20 @@ func (s Service) home() string {
 		h, _ = os.UserHomeDir()
 	}
 	return real(h)
+}
+
+func (s Service) volumes() string {
+	if s.Volumes == "" {
+		return "/Volumes"
+	}
+	return filepath.Clean(s.Volumes)
+}
+
+func (s Service) volume(dir string) (Volume, error) {
+	if s.Volume != nil {
+		return s.Volume(dir)
+	}
+	return macVolume(dir)
 }
 
 func (s Service) protected() []string {
@@ -121,43 +169,73 @@ func real(p string) string {
 	return filepath.Clean(p)
 }
 
-// resolve is the folder a path names, links followed, or why it cannot be
-// shared.
-func (s Service) resolve(p string) (string, error) {
+// resolve is the folder a path names, links followed, and the disk it is
+// on when that is one under /Volumes (a zero Volume otherwise), or why it
+// cannot be shared.
+func (s Service) resolve(p string) (string, Volume, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
-		return "", proxy.Deny("--path is required: the Mac's folder to share")
+		return "", Volume{}, proxy.Deny("--path is required: the Mac's folder to share")
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		p = filepath.Join(s.home(), p[1:])
 	}
 	if !filepath.IsAbs(p) {
-		return "", proxy.Deny("%q is not an absolute path", p)
+		return "", Volume{}, proxy.Deny("%q is not an absolute path", p)
 	}
 	r, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", proxy.Deny("%s does not exist", p)
+			return "", Volume{}, proxy.Deny("%s does not exist", p)
 		}
-		return "", proxy.Deny("%s: %v", p, err)
+		return "", Volume{}, proxy.Deny("%s: %v", p, err)
 	}
 	if fi, err := os.Stat(r); err != nil || !fi.IsDir() {
-		return "", proxy.Deny("%s is not a folder", p)
+		return "", Volume{}, proxy.Deny("%s is not a folder", p)
 	}
 	if strings.Contains(r, ",") {
-		return "", proxy.Deny("%s has a comma in it, which container's --mount cannot carry", r)
+		return "", Volume{}, proxy.Deny("%s has a comma in it, which container's --mount cannot carry", r)
 	}
-	return r, s.allowed(r)
+	vol, err := s.allowed(r)
+	return r, vol, err
 }
 
-// allowed refuses a folder that is never shared. The Mac's disk is
-// case-insensitive, so names are compared that way.
-func (s Service) allowed(r string) error {
-	home := s.home()
+// allowed refuses a folder that is never shared, and says which disk under
+// /Volumes one is on. The Mac's disk is case-insensitive, so names are
+// compared that way.
+func (s Service) allowed(r string) (Volume, error) {
+	home, vols := s.home(), s.volumes()
+	var vol Volume
+	switch {
+	case insideFold(r, home):
+		if err := s.inHome(r, home); err != nil {
+			return Volume{}, err
+		}
+	case insideFold(r, vols) && !strings.EqualFold(r, vols):
+		v, err := s.onVolume(r, vols)
+		if err != nil {
+			return Volume{}, err
+		}
+		vol = v
+	default:
+		return Volume{}, proxy.Deny("%s is not inside your home folder (%s) or on a disk under %s: only a folder in one of those is shared", r, home, vols)
+	}
+	low := strings.ToLower(r)
+	for _, p := range s.protected() {
+		lp := strings.ToLower(p)
+		if inside(low, lp) || inside(lp, low) {
+			return Volume{}, proxy.Deny("%s holds or is in psps's own %s, with its credentials and the daemon's state, and is never shared", r, p)
+		}
+	}
+	return vol, nil
+}
+
+// inHome refuses a folder of the home folder that is never shared.
+func (s Service) inHome(r, home string) error {
 	rel, err := filepath.Rel(strings.ToLower(home), strings.ToLower(r))
 	switch {
-	case err != nil, rel == "..", strings.HasPrefix(rel, "../"):
-		return proxy.Deny("%s is not inside your home folder (%s): only a folder in it is shared", r, home)
+	case err != nil:
+		return proxy.Deny("%s: %v", r, err)
 	case rel == ".":
 		return proxy.Deny("your home folder itself is never shared: it holds your keys and credentials; share a folder in it")
 	}
@@ -170,15 +248,56 @@ func (s Service) allowed(r string) error {
 	case first == "desktop", first == "documents", first == "downloads":
 		return proxy.Deny("macOS keeps the container runtime out of %s (privacy protection: the VM does not start, \"Operation not permitted\"); share a folder outside Desktop, Documents and Downloads", r)
 	}
-	low := strings.ToLower(r)
-	for _, p := range s.protected() {
-		lp := strings.ToLower(p)
-		if inside(low, lp) || inside(lp, low) {
-			return proxy.Deny("%s holds or is in psps's own %s, with its credentials and the daemon's state, and is never shared", r, p)
-		}
-	}
 	return nil
 }
+
+// onVolume is the disk under vols a folder there is on, or why it is not
+// shared: a folder made there on the Mac's own disk, a hidden volume, a
+// Time Machine disk, or one that cannot be told from another disk of the
+// same name.
+func (s Service) onVolume(r, vols string) (Volume, error) {
+	v, err := s.volume(r)
+	if err != nil {
+		return Volume{}, proxy.Deny("%s: which disk it is on cannot be told: %v", r, err)
+	}
+	if !insideFold(v.Mount, vols) || strings.EqualFold(v.Mount, vols) {
+		return Volume{}, proxy.Deny("%s is a folder of this Mac's own disk (%s), not of a disk mounted under %s; from this Mac's disk only a folder in your home folder is shared", r, v.Mount, vols)
+	}
+	if name := strings.Split(strings.TrimPrefix(v.Mount[len(vols):], "/"), "/")[0]; strings.HasPrefix(name, ".") {
+		return Volume{}, proxy.Deny("%s is on %s, a hidden volume (Time Machine mounts its backups so), and is never shared", r, v.Mount)
+	}
+	if v.TimeMachine || backupDisk(v.Mount) {
+		return Volume{}, proxy.Deny("%s is on %s, a Time Machine backup disk: it holds copies of your home folder, keys and credentials included, and is never shared", r, v.Mount)
+	}
+	if v.UUID == "" {
+		return Volume{}, proxy.Deny("%s is on %s, which has no volume UUID (a network share, or a disk diskutil does not know): "+
+			"another disk of the same name would mount at the same path, and psps shares no disk it cannot tell from that", r, v.Mount)
+	}
+	if !v.FileIDs {
+		return Volume{}, proxy.Deny("%s is on %s (%s): krun's VM opens a shared folder's files by their IDs (/.vol), which %s does not give, "+
+			"and would see nothing there; share a folder of an APFS or Mac OS Extended disk", r, v.Mount, v.FS, v.FS)
+	}
+	return v, nil
+}
+
+// tmFolder is a folder Time Machine keeps at the top of an APFS backup
+// disk, one per backup.
+var tmFolder = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-\d{6}\.(backup|previous|inprogress|interrupted)$`)
+
+// backupDisk is whether the disk at mount holds Time Machine's backups, by
+// the folders Time Machine keeps at its top, so that a disk it no longer
+// backs up to is known too.
+func backupDisk(mount string) bool {
+	entries, _ := os.ReadDir(mount)
+	for _, e := range entries {
+		if e.Name() == "Backups.backupdb" || tmFolder.MatchString(e.Name()) {
+			return true
+		}
+	}
+	return false
+}
+
+func insideFold(p, dir string) bool { return inside(strings.ToLower(p), strings.ToLower(dir)) }
 
 func inside(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+"/")
@@ -193,13 +312,19 @@ func (s Service) Mounts(v proxy.View) (mounts []isolation.Mount, missing []strin
 			missing = append(missing, name+" ("+err.Error()+")")
 			continue
 		}
-		r, err := s.resolve(e.Path)
+		r, vol, err := s.resolve(e.Path)
 		switch {
 		case err != nil:
 			missing = append(missing, name+" ("+err.Error()+")")
 			continue
 		case r != e.Path:
 			missing = append(missing, fmt.Sprintf("%s (%s is a link to %s now, not the folder it was shared as)", name, e.Path, r))
+			continue
+		case vol.UUID != e.VolumeUUID:
+			missing = append(missing, fmt.Sprintf("%s (%s)", name, otherDisk(vol)))
+			continue
+		case vol.Mount != "" && v.Runtime != isolation.RuntimeKrun:
+			missing = append(missing, fmt.Sprintf("%s (%s is on a disk under %s, which only a krun isolation is given)", name, e.Path, s.volumes()))
 			continue
 		}
 		mounts = append(mounts, isolation.Mount{Source: e.Path, Target: isolation.SharedRoot + "/" + name, ReadOnly: !e.ReadWrite})
@@ -226,12 +351,15 @@ func (s Service) Check(_ context.Context, name string, cfg json.RawMessage, _ *c
 	if err := json.Unmarshal(cfg, &e); err != nil {
 		return "", err
 	}
-	r, err := s.resolve(e.Path)
+	r, vol, err := s.resolve(e.Path)
 	if err != nil {
 		return "", err
 	}
 	if r != e.Path {
 		return "", proxy.Deny("%s is a link to %s now, not the folder it was shared as; define the env again to share that", e.Path, r)
+	}
+	if vol.UUID != e.VolumeUUID {
+		return "", proxy.Deny("%s; define the env again to share this one", otherDisk(vol))
 	}
 	entries, err := os.ReadDir(r)
 	if err != nil {
@@ -241,7 +369,21 @@ func (s Service) Check(_ context.Context, name string, cfg json.RawMessage, _ *c
 	if e.ReadWrite {
 		mode = "read-write"
 	}
-	return fmt.Sprintf("%s: a folder of %d entr%s, shared %s at %s/%s", r, len(entries), map[bool]string{true: "y", false: "ies"}[len(entries) == 1], mode, isolation.SharedRoot, name), nil
+	out := fmt.Sprintf("%s: a folder of %d entr%s, shared %s at %s/%s", r, len(entries), map[bool]string{true: "y", false: "ies"}[len(entries) == 1], mode, isolation.SharedRoot, name)
+	if vol.Mount != "" {
+		out += fmt.Sprintf(", on the disk at %s (volume UUID %s), with krun isolations only", vol.Mount, vol.UUID)
+	}
+	return out, nil
+}
+
+// otherDisk says that a shared folder's path is on another disk than the
+// one it was shared from, as when another disk of the same name is mounted
+// where that one was.
+func otherDisk(vol Volume) string {
+	if vol.Mount == "" {
+		return "it is on this Mac's own disk now, not on the disk it was shared from"
+	}
+	return fmt.Sprintf("the disk at %s (volume UUID %s) is not the one it was shared from", vol.Mount, vol.UUID)
 }
 
 // Refusals: none it makes itself; `psps iso verify` measures the mounts.

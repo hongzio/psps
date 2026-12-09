@@ -92,6 +92,9 @@ func (m *Manager) registry() *proxy.Registry {
 // viewFor is the isolation's (by ID) configuration of svc, as of now.
 func (m *Manager) viewFor(iso string, svc proxy.Service) (proxy.View, error) {
 	v := proxy.View{Isolation: m.isoName(iso), Envs: map[string]json.RawMessage{}, Tokens: map[string]string{}}
+	if rec, err := m.store.Isolation(iso); err == nil {
+		v.Runtime = isolation.RuntimeOf(rec.Container)
+	}
 	x, err := m.store.Exposure(iso, svc.Name())
 	if errors.Is(err, store.ErrNotFound) {
 		return v, nil

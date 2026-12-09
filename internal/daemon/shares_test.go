@@ -222,3 +222,48 @@ func TestVerifyFailsAMountItsSharesDoNotName(t *testing.T) {
 		t.Fatalf("exit code %d", v.ExitCode())
 	}
 }
+
+// A share whose folder goes while the container runs (a disk ejected) is
+// still mounted, by psps: that is a share left out, not a breach.
+func TestVerifyTellsAShareWhoseFolderWentFromABreach(t *testing.T) {
+	e, m, home := shareEnv(t)
+	ctx := context.Background()
+	notes := filepath.Join(home, "notes")
+	if _, err := m.PutEnv(ctx, "share", "notes", proxy.Patch{Set: map[string]any{"path": notes}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Expose(ctx, "dev", "share", api.Expose{Envs: []string{"notes"}}); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(notes)
+	e.fc.mu.Lock()
+	e.fc.mounts = "/dev/vdb / ext4 rw 0 0\nshare0 /shared/notes virtiofs ro,relatime 0 0"
+	e.fc.mu.Unlock()
+	v, err := m.Verify(ctx, "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs := checkNamed(v, "no Mac directory mounted but its shares"); len(cs) != 0 {
+		t.Fatalf("%+v", cs) // none is wanted now, so the check is named the other way
+	}
+	cs := checkNamed(v, "no Mac directory mounted in the isolation")
+	if len(cs) != 1 || !cs[0].OK || cs[0].Got != "/shared/notes (left out since it started)" {
+		t.Fatalf("%+v", cs)
+	}
+	cs = checkNamed(v, "its shares are mounted")
+	if len(cs) != 1 || cs[0].OK || cs[0].Severity != api.SevConfig || !strings.Contains(cs[0].Got, "does not exist") {
+		t.Fatalf("%+v", cs)
+	}
+	if v.ExitCode() == api.VerifyIsolation {
+		t.Fatal("a share whose folder went is counted a breach")
+	}
+
+	// Mounted writable where it was started read-only: a breach still.
+	e.fc.mu.Lock()
+	e.fc.mounts = "/dev/vdb / ext4 rw 0 0\nshare0 /shared/notes virtiofs rw,relatime 0 0"
+	e.fc.mu.Unlock()
+	v, _ = m.Verify(ctx, "dev")
+	if cs := checkNamed(v, "no Mac directory mounted in the isolation"); len(cs) != 1 || cs[0].OK || cs[0].Severity != api.SevIsolation {
+		t.Fatalf("%+v", cs)
+	}
+}
