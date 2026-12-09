@@ -5410,8 +5410,9 @@ function closeForm() { S.openForm = null; S.login = null; S.checkOut = null; S.v
 // flags from, and reads them back as the CLI's edit: what was given is set,
 // a list emptied is cleared, the rest is left alone.
 // An isolations field (mail's reach) offers the other isolations by name;
-// self is the isolation the form is for.
-function fieldControls(fields, cur, adding, lookup, self) {
+// self is the isolation the form is for. A path field (share's folder)
+// completes the Mac's folders as it is typed, from dirs(f, typed).
+function fieldControls(fields, cur, adding, lookup, self, dirs) {
   cur = cur || {}
   const rows = []
   const readers = []
@@ -5474,8 +5475,16 @@ function fieldControls(fields, cur, adding, lookup, self) {
       // A value stored in a shape the field does not spell (git's pinned
       // token command) is left as it is unless something is typed.
       const odd = v != null && typeof v !== 'string'
-      ctl = h('input', { value: typeof v === 'string' ? v : '', placeholder: odd ? '(unchanged)' : f.metavar || '', autocomplete: 'off' })
-      read = (p) => { const t = ctl.value.trim(); if (t) p.set[f.key] = t }
+      const input = h('input', { value: typeof v === 'string' ? v : '', placeholder: odd ? '(unchanged)' : f.metavar || '', autocomplete: 'off' })
+      ctl = input
+      if (f.path && dirs) {
+        input.classList.add('mono')
+        input.spellcheck = false
+        input.setAttribute('autocapitalize', 'off')
+        if (!input.value) input.placeholder = '~/'
+        ctl = dirCompleter(input, () => '', { list: (typed) => dirs(f, typed), missing: 'No folder in it to offer.' })
+      }
+      read = (p) => { const t = input.value.trim(); if (t) p.set[f.key] = t }
     }
     rows.push(h('div', { class: 'field' }, h('label', null, f.key), ctl, f.help ? h('span', { class: 'hint' }, f.help) : null))
     readers.push({ key: f.key, read })
@@ -5804,7 +5813,7 @@ function envForm(s, e) {
     const lc = (f.kind === 'list' ? lookupControl : lookupPick)(s, f, v, () => lookupRequest(f))
     lookups.push(lc)
     return lc
-  })
+  }, null, (f, typed) => api('GET', `/v1/services/${enc(s.name)}/dirs?field=${enc(f.key)}&path=${enc(typed)}`))
   let pending = null
   const relook = () => { clearTimeout(pending); pending = setTimeout(() => lookups.forEach((l) => l.load()), 500) }
   for (const { el } of secrets) el.addEventListener('input', relook)

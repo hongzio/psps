@@ -24,7 +24,8 @@ func macVolume(dir string) (Volume, error) {
 	if err := unix.Statfs(dir, &st); err != nil {
 		return Volume{}, err
 	}
-	v := Volume{Mount: unix.ByteSliceToString(st.Mntonname[:]), FS: unix.ByteSliceToString(st.Fstypename[:])}
+	v := Volume{Mount: unix.ByteSliceToString(st.Mntonname[:]), FS: unix.ByteSliceToString(st.Fstypename[:]),
+		Hidden: st.Flags&unix.MNT_DONTBROWSE != 0}
 	if !strings.HasPrefix(v.Mount, "/Volumes/") {
 		return v, nil
 	}

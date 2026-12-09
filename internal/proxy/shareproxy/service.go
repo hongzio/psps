@@ -77,13 +77,15 @@ type Service struct {
 
 // Volume is the disk a folder is on: where it is mounted, its filesystem,
 // its volume UUID ("" if it has none), whether Time Machine backs up to it,
-// and whether its files can be opened by their IDs (/.vol/DEV/INODE), as
+// whether macOS hides it from the Finder (Recovery, a system volume), and
+// whether its files can be opened by their IDs (/.vol/DEV/INODE), as
 // libkrun's virtiofs opens them: exFAT's, for one, cannot.
 type Volume struct {
 	Mount       string
 	FS          string
 	UUID        string
 	TimeMachine bool
+	Hidden      bool
 	FileIDs     bool
 }
 
@@ -173,6 +175,16 @@ func real(p string) string {
 // on when that is one under /Volumes (a zero Volume otherwise), or why it
 // cannot be shared.
 func (s Service) resolve(p string) (string, Volume, error) {
+	r, vol, err := s.locate(p)
+	if err != nil {
+		return "", Volume{}, err
+	}
+	return r, vol, s.notPsps(r)
+}
+
+// locate is resolve but for psps's own directories: where a folder is, and
+// whether it could be shared from there.
+func (s Service) locate(p string) (string, Volume, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return "", Volume{}, proxy.Deny("--path is required: the Mac's folder to share")
@@ -200,9 +212,9 @@ func (s Service) resolve(p string) (string, Volume, error) {
 	return r, vol, err
 }
 
-// allowed refuses a folder that is never shared, and says which disk under
-// /Volumes one is on. The Mac's disk is case-insensitive, so names are
-// compared that way.
+// allowed refuses a folder that is never shared for where it is, and says
+// which disk under /Volumes one is on. The Mac's disk is case-insensitive,
+// so names are compared that way.
 func (s Service) allowed(r string) (Volume, error) {
 	home, vols := s.home(), s.volumes()
 	var vol Volume
@@ -220,14 +232,69 @@ func (s Service) allowed(r string) (Volume, error) {
 	default:
 		return Volume{}, proxy.Deny("%s is not inside your home folder (%s) or on a disk under %s: only a folder in one of those is shared", r, home, vols)
 	}
+	return vol, nil
+}
+
+// inPsps is whether r is one of psps's own directories or in one.
+func (s Service) inPsps(r string) bool {
+	for _, p := range s.protected() {
+		if insideFold(r, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// notPsps refuses a folder that holds or is in one of psps's own
+// directories.
+func (s Service) notPsps(r string) error {
 	low := strings.ToLower(r)
 	for _, p := range s.protected() {
 		lp := strings.ToLower(p)
 		if inside(low, lp) || inside(lp, low) {
-			return Volume{}, proxy.Deny("%s holds or is in psps's own %s, with its credentials and the daemon's state, and is never shared", r, p)
+			return proxy.Deny("%s holds or is in psps's own %s, with its credentials and the daemon's state, and is never shared", r, p)
 		}
 	}
-	return vol, nil
+	return nil
+}
+
+// leads is whether dir is on the way to a folder that is shared: the home
+// folder or /Volumes, or a folder above them.
+func (s Service) leads(dir string) bool {
+	return insideFold(s.home(), dir) || insideFold(s.volumes(), dir)
+}
+
+// OfferFolders says which folders in parent a form completing path offers:
+// the ones share takes, and the ones on the way to them (/, /Users, the
+// home folder, /Volumes, a folder that holds one of psps's own). In a
+// folder that is never shared it offers none, and says why. A folder in a
+// shared disk's is offered as long as it stays on that disk, which is
+// asked of the disk once, not of every folder.
+func (s Service) OfferFolders(field, parent string) (func(string) bool, error) {
+	if field != "path" {
+		return nil, proxy.Deny("share has no folder field %q", field)
+	}
+	parent = filepath.Clean(parent)
+	r, vol, err := s.locate(parent)
+	if err == nil && s.inPsps(r) {
+		err = s.notPsps(r)
+	}
+	switch {
+	case err == nil && vol.Mount != "":
+		return func(dir string) bool {
+			d, err := filepath.EvalSymlinks(dir)
+			return err == nil && insideFold(d, vol.Mount) && !s.inPsps(d)
+		}, nil
+	case err == nil, s.leads(parent):
+		return func(dir string) bool {
+			if s.leads(dir) {
+				return true
+			}
+			r, _, err := s.locate(dir)
+			return err == nil && !s.inPsps(r)
+		}, nil
+	}
+	return nil, err
 }
 
 // inHome refuses a folder of the home folder that is never shared.
@@ -263,8 +330,8 @@ func (s Service) onVolume(r, vols string) (Volume, error) {
 	if !insideFold(v.Mount, vols) || strings.EqualFold(v.Mount, vols) {
 		return Volume{}, proxy.Deny("%s is a folder of this Mac's own disk (%s), not of a disk mounted under %s; from this Mac's disk only a folder in your home folder is shared", r, v.Mount, vols)
 	}
-	if name := strings.Split(strings.TrimPrefix(v.Mount[len(vols):], "/"), "/")[0]; strings.HasPrefix(name, ".") {
-		return Volume{}, proxy.Deny("%s is on %s, a hidden volume (Time Machine mounts its backups so), and is never shared", r, v.Mount)
+	if name := strings.Split(strings.TrimPrefix(v.Mount[len(vols):], "/"), "/")[0]; strings.HasPrefix(name, ".") || v.Hidden {
+		return Volume{}, proxy.Deny("%s is on %s, a volume macOS hides (its Recovery volume, Time Machine's backups), and is never shared", r, v.Mount)
 	}
 	if v.TimeMachine || backupDisk(v.Mount) {
 		return Volume{}, proxy.Deny("%s is on %s, a Time Machine backup disk: it holds copies of your home folder, keys and credentials included, and is never shared", r, v.Mount)
@@ -299,8 +366,9 @@ func backupDisk(mount string) bool {
 
 func insideFold(p, dir string) bool { return inside(strings.ToLower(p), strings.ToLower(dir)) }
 
+// inside is whether p is dir or in it; everything is in /.
 func inside(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, dir+"/")
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
 // Mounts are the exposed envs' folders, each at /shared/<env>, checked as

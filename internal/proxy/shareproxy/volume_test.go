@@ -19,7 +19,7 @@ func fakeVolumes(t *testing.T, uuids map[string]string) (Service, string) {
 	t.Helper()
 	s, _ := fakeHome(t)
 	vols, _ := filepath.EvalSymlinks(t.TempDir())
-	for _, d := range []string{"T7/data/sub", "Old Backup/2024-01-02-030405.backup", "HFS Backup/Backups.backupdb", "TM Now/x", ".timemachine/x", "Net/x", "Plain/x", "STICK/x"} {
+	for _, d := range []string{"T7/data/sub", "Old Backup/2024-01-02-030405.backup", "HFS Backup/Backups.backupdb", "TM Now/x", ".timemachine/x", "Net/x", "Plain/x", "STICK/x", "Recovery/x"} {
 		os.MkdirAll(filepath.Join(vols, d), 0o755)
 	}
 	s.Volumes = vols
@@ -41,13 +41,13 @@ func fakeVolumes(t *testing.T, uuids map[string]string) (Service, string) {
 			return Volume{Mount: "/System/Volumes/Data"}, nil
 		}
 		return Volume{Mount: filepath.Join(vols, name), FS: map[bool]string{true: "exfat", false: "apfs"}[name == "STICK"],
-			UUID: uuids[name], TimeMachine: name == "TM Now", FileIDs: name != "STICK"}, nil
+			UUID: uuids[name], TimeMachine: name == "TM Now", Hidden: name == "Recovery", FileIDs: name != "STICK"}, nil
 	}
 	return s, vols
 }
 
 func TestAFolderOnADiskIsKnownByTheDisksUUID(t *testing.T) {
-	uuids := map[string]string{"T7": "UUID-T7", "Old Backup": "U1", "HFS Backup": "U2", "TM Now": "U3", ".timemachine": "U4", "Plain": "U5", "STICK": "U6"}
+	uuids := map[string]string{"T7": "UUID-T7", "Old Backup": "U1", "HFS Backup": "U2", "TM Now": "U3", ".timemachine": "U4", "Plain": "U5", "STICK": "U6", "Recovery": "U7"}
 	s, vols := fakeVolumes(t, uuids)
 	for _, path := range []string{filepath.Join(vols, "T7"), filepath.Join(vols, "T7/data")} {
 		env, w, err := normalize(s, map[string]any{"path": path})
@@ -69,7 +69,8 @@ func TestAFolderOnADiskIsKnownByTheDisksUUID(t *testing.T) {
 	for path, want := range map[string]string{
 		vols:                                            "not inside your home folder",
 		filepath.Join(vols, "Plain/x"):                  "this Mac's own disk",
-		filepath.Join(vols, ".timemachine/x"):           "hidden volume",
+		filepath.Join(vols, ".timemachine/x"):           "a volume macOS hides",
+		filepath.Join(vols, "Recovery/x"):               "a volume macOS hides",
 		filepath.Join(vols, "Old Backup"):               "Time Machine",
 		filepath.Join(vols, "HFS Backup"):               "Time Machine",
 		filepath.Join(vols, "TM Now/x"):                 "Time Machine",
@@ -158,5 +159,65 @@ func TestPlistDict(t *testing.T) {
 	want := map[string]string{"Internal": "false", "MountPoint": "/Volumes/T7", "Size": "1000", "VolumeUUID": "0982ADF8-DFE5-42EC-9125-A705E00DF910"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// A form completing the folder offers what share takes and the folders on
+// the way to it, and in a folder never shared, none, and why.
+func TestTheFoldersAFormOffers(t *testing.T) {
+	s, vols := fakeVolumes(t, map[string]string{"T7": "UUID-T7", "STICK": "U6", "Old Backup": "U1"})
+	home := s.Home
+	offered := func(parent string, dirs ...string) map[string]bool {
+		t.Helper()
+		keep, err := s.OfferFolders("path", parent)
+		if err != nil {
+			t.Fatalf("%s: %v", parent, err)
+		}
+		got := map[string]bool{}
+		for _, d := range dirs {
+			got[filepath.Base(d)] = keep(d)
+		}
+		return got
+	}
+	j := filepath.Join
+	// The way there: from /, the folders above the home folder and
+	// /Volumes, and nothing else.
+	if got := offered("/", "/etc", "/Applications", j("/", strings.Split(home, "/")[1])); got["etc"] || got["Applications"] || !got[strings.Split(home, "/")[1]] {
+		t.Errorf("/: %v", got)
+	}
+	got := offered(home+"/", j(home, "Projects"), j(home, ".ssh"), j(home, "Library"), j(home, "Documents"), j(home, "work"))
+	if want := map[string]bool{"Projects": true, ".ssh": false, "Library": false, "Documents": false, "work": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("home: %v", got)
+	}
+	// Projects holds psps's own directory: it is not shared, but the way
+	// to its other folders; psps's own is not offered, nor listed.
+	os.MkdirAll(j(home, "Projects/psps-state/x"), 0o755)
+	if got := offered(j(home, "Projects"), j(home, "Projects/notes"), j(home, "Projects/psps-state")); !got["notes"] || got["psps-state"] {
+		t.Errorf("Projects: %v", got)
+	}
+	if _, err := s.OfferFolders("path", j(home, "Projects/psps-state")); err == nil || !strings.Contains(err.Error(), "psps's own") {
+		t.Errorf("in psps's own: %v", err)
+	}
+	got = offered(vols, j(vols, "T7"), j(vols, "STICK"), j(vols, "Old Backup"), j(vols, "Plain"), j(vols, ".timemachine"), j(vols, "Recovery"))
+	if want := map[string]bool{"T7": true, "STICK": false, "Old Backup": false, "Plain": false, ".timemachine": false, "Recovery": false}; !reflect.DeepEqual(got, want) {
+		t.Errorf("volumes: %v", got)
+	}
+	// On a shared disk, its folders, but not a link off it.
+	os.Symlink(j(home, "Projects"), j(vols, "T7/off"))
+	if got := offered(j(vols, "T7"), j(vols, "T7/data"), j(vols, "T7/off")); !got["data"] || got["off"] {
+		t.Errorf("T7: %v", got)
+	}
+	for parent, why := range map[string]string{
+		j(home, "Documents"): "privacy protection",
+		j(home, ".ssh"):      "dot folders",
+		j(vols, "STICK"):     "(exfat)",
+		j(home, "nope"):      "does not exist",
+	} {
+		if _, err := s.OfferFolders("path", parent); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v, want %q", parent, err, why)
+		}
+	}
+	if _, err := s.OfferFolders("read_write", home); err == nil {
+		t.Error("offered folders for a field that is not one")
 	}
 }

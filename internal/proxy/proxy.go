@@ -600,6 +600,14 @@ type ChoiceLister interface {
 	Choices(ctx context.Context, field string, env map[string]any, secret map[string]string) ([]Choice, error)
 }
 
+// FolderOfferer is a service whose Path field offers, as a form completes
+// it, only the Mac's folders the service would take and the ones on the way
+// to them. OfferFolders is asked of the folder being listed: keep says which
+// of the folders in it to offer; an error (a Denied) says why none is.
+type FolderOfferer interface {
+	OfferFolders(field, parent string) (keep func(dir string) bool, err error)
+}
+
 // GitHubReader is a service that reads GitHub on the Mac as the operator
 // (skill: a private repository a skill is fetched from), with a git env's
 // token: the daemon hands it token, which looks one up by the env's name,

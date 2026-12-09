@@ -342,6 +342,10 @@ func (m *Manager) Handler() http.Handler {
 		v, err := m.HostDirs(r.URL.Query().Get("path"))
 		reply(w, v, err)
 	})
+	mux.HandleFunc("GET /v1/services/{service}/dirs", func(w http.ResponseWriter, r *http.Request) {
+		v, err := m.ServiceDirs(r.PathValue("service"), r.URL.Query().Get("field"), r.URL.Query().Get("path"))
+		reply(w, v, err)
+	})
 	mux.HandleFunc("GET /v1/agents/{id}/files", func(w http.ResponseWriter, r *http.Request) {
 		v, err := m.Files(r.Context(), r.PathValue("id"), r.URL.Query().Get("root"), r.URL.Query().Get("dir"))
 		reply(w, v, err)

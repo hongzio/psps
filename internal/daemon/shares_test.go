@@ -291,3 +291,32 @@ func TestVerifySaysWhenAgentsCannotWriteAKrunShare(t *testing.T) {
 		t.Fatal("checked an isolation of Apple's container")
 	}
 }
+
+// A share's folder field completes the Mac's folders it would take; in one
+// it never takes, it says why instead.
+func TestAShareFolderCompletesOnlyWhatIsShared(t *testing.T) {
+	_, m, home := shareEnv(t)
+	for _, d := range []string{"Library/x", "Documents", ".secret", "notes/sub"} {
+		os.MkdirAll(filepath.Join(home, d), 0o755)
+	}
+	ds, err := m.ServiceDirs("share", "path", home+"/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{home + "/denied/", home + "/notes/", home + "/out/"}
+	if strings.Join(ds.Dirs, " ") != strings.Join(want, " ") {
+		t.Fatalf("%v", ds.Dirs)
+	}
+	if ds, err = m.ServiceDirs("share", "path", home+"/notes/s"); err != nil || len(ds.Dirs) != 1 || ds.Dirs[0] != home+"/notes/sub/" {
+		t.Fatalf("%v %v", ds.Dirs, err)
+	}
+	if _, err := m.ServiceDirs("share", "path", home+"/Library/"); !badRequestErr(err) || !strings.Contains(err.Error(), "~/Library") {
+		t.Fatalf("in Library: %v", err)
+	}
+	if _, err := m.ServiceDirs("share", "read_write", home+"/"); !badRequestErr(err) {
+		t.Fatalf("not a folder field: %v", err)
+	}
+	if _, err := m.ServiceDirs("nope", "path", home+"/"); !badRequestErr(err) {
+		t.Fatalf("no such service: %v", err)
+	}
+}

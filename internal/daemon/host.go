@@ -22,6 +22,7 @@ import (
 	"github.com/hongzio/psps/internal/api"
 	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/isolation"
+	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/shim"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -476,7 +477,39 @@ func (m *Manager) StopAdmin(ctx context.Context) (api.Admin, error) {
 
 // HostDirs completes a directory typed on the Mac, as Dirs does in an
 // isolation.
-func (m *Manager) HostDirs(typed string) (api.Dirs, error) {
+func (m *Manager) HostDirs(typed string) (api.Dirs, error) { return hostDirs(typed, nil) }
+
+// ServiceDirs completes a service's Path field (share's folder) as
+// HostDirs does, offering only the folders the service would take and the
+// ones on the way to them, when it says which (proxy.FolderOfferer).
+func (m *Manager) ServiceDirs(service, field, typed string) (api.Dirs, error) {
+	svc, err := m.registry().Get(service)
+	if err != nil {
+		return api.Dirs{}, badRequest(err)
+	}
+	path := false
+	for _, f := range svc.Fields() {
+		path = path || (f.Key == field && f.Path)
+	}
+	if !path {
+		return api.Dirs{}, badRequest(fmt.Errorf("%s has no folder field %q", service, field))
+	}
+	var offer func(string) (func(string) bool, error)
+	if o, ok := svc.(proxy.FolderOfferer); ok {
+		offer = func(parent string) (func(string) bool, error) { return o.OfferFolders(field, parent) }
+	}
+	ds, err := hostDirs(typed, offer)
+	var d *proxy.Denied
+	if errors.As(err, &d) {
+		return ds, badRequest(err)
+	}
+	return ds, err
+}
+
+// hostDirs lists the Mac's folders what is typed could go on to; offer,
+// when given, says which of the folder's own to keep, before at most
+// dirsMax are taken.
+func hostDirs(typed string, offer func(parent string) (func(string) bool, error)) (api.Dirs, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return api.Dirs{}, err
@@ -503,6 +536,12 @@ func (m *Manager) HostDirs(typed string) (api.Dirs, error) {
 		parent += "/"
 	}
 	ds := api.Dirs{Parent: parent, Dirs: []string{}, Home: home}
+	keep := func(string) bool { return true }
+	if offer != nil {
+		if keep, err = offer(parent); err != nil {
+			return ds, err
+		}
+	}
 	entries, err := os.ReadDir(parent)
 	if err != nil {
 		return ds, nil
@@ -517,7 +556,7 @@ func (m *Manager) HostDirs(typed string) (api.Dirs, error) {
 			st, err := os.Stat(filepath.Join(parent, name))
 			isDir = err == nil && st.IsDir()
 		}
-		if !isDir {
+		if !isDir || !keep(parent+name) {
 			continue
 		}
 		ds.Dirs = append(ds.Dirs, parent+name+"/")
