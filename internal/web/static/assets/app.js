@@ -5052,7 +5052,7 @@ const SERVICE_GROUPS = [
   { name: 'Into the isolation', note: 'folders, skills and ports of the Mac’s' },
   { name: 'psps’s own', note: 'answered by the daemon itself, at each agent’s own address' },
 ]
-const serviceGroup = (s) => ['share', 'skill', 'port'].includes(s.name) ? 1 : ['mail', 'cron', 'ask', 'team', 'control', 'job', 'kanban'].includes(s.name) ? 2 : 0
+const serviceGroup = (s) => ['share', 'skill', 'port'].includes(s.name) ? 1 : ['mail', 'cron', 'todo', 'ask', 'team', 'control', 'job', 'kanban'].includes(s.name) ? 2 : 0
 const grouped = (services) => SERVICE_GROUPS.map((g, n) => ({ ...g, services: services.filter((s) => serviceGroup(s) === n) })).filter((g) => g.services.length)
 
 function isoServices(i) {
