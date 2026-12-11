@@ -525,6 +525,14 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .msg-images a { display: block; max-width: 100%; }
 .msg-images img { display: block; height: 120px; max-width: 100%; object-fit: cover; border-radius: 8px; background: var(--bg); }
 .msg-edit .msg-images { justify-content: flex-end; }
+/* A file not an image: a chip that downloads it. */
+.msg-images a.msg-file {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; text-decoration: none; font-size: 13px;
+}
+.msg-images a.msg-file:hover { border-color: var(--accent); }
+.msg-file .icon { flex: none; width: 16px; height: 16px; color: var(--muted); }
+.msg-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edit-msg { flex: none; width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--faint); cursor: pointer; opacity: 0; }
 .edit-msg:hover { color: var(--text); background: var(--panel); }
 .msg-user-row:hover .edit-msg, .edit-msg:focus-visible { opacity: 1; }
@@ -731,6 +739,9 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .composer.sending .images-tray { opacity: .5; }
 .tray-img { position: relative; width: 64px; height: 64px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: var(--bg); }
 .tray-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tray-file { width: 140px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 6px 24px 6px 8px; box-sizing: border-box; }
+.tray-file .icon { width: 18px; height: 18px; color: var(--muted); }
+.tray-name { font-size: 11.5px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-all; }
 .tray-x {
   position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; padding: 0;
   display: grid; place-items: center; border: none; border-radius: 50%;

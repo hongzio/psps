@@ -6,6 +6,8 @@ package event
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -57,8 +59,8 @@ type Event struct {
 	Item string `json:"item,omitempty"`
 
 	Text string `json:"text,omitempty"`
-	// Images, on a user message, are the images sent with it, each by the
-	// name psps keeps it under (its sha256 and extension).
+	// Images, on a user message, are the files sent with it, images or
+	// not, each by the name psps keeps it under (AttachmentName).
 	Images   []string  `json:"images,omitempty"`
 	Status   Status    `json:"status,omitempty"`
 	Tool     *Tool     `json:"tool,omitempty"`
@@ -69,18 +71,54 @@ type Event struct {
 	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
-// WithImages is a message's text as a terminal shows it: the images that
-// came with it said after it, which it cannot draw.
-func WithImages(text string, n int) string {
-	note := ""
+// The names psps keeps a file sent with a message under: an image (PNG,
+// JPEG, GIF or WebP) as its sha256 and extension, any other file as its
+// sha256, a dash and the name it was sent with.
+var (
+	imageName = regexp.MustCompile(`^[0-9a-f]{64}\.(png|jpg|gif|webp)$`)
+	fileName  = regexp.MustCompile(`^[0-9a-f]{64}-.`)
+)
+
+// IsImage says whether the file a message went with, by the name psps
+// keeps it under, is an image.
+func IsImage(name string) bool { return imageName.MatchString(name) }
+
+// AttachmentName is the name a file a message went with was sent with:
+// an image's is the name it is kept under.
+func AttachmentName(name string) string {
+	if fileName.MatchString(name) {
+		return name[65:]
+	}
+	return name
+}
+
+// WithImages is a message's text as a terminal shows it: the files that
+// came with it, by psps's names for them, said after it, which it cannot
+// draw: images counted, other files named.
+func WithImages(text string, names []string) string {
+	var images int
+	var files []string
+	for _, n := range names {
+		if IsImage(n) {
+			images++
+		} else {
+			files = append(files, AttachmentName(n))
+		}
+	}
+	var notes []string
 	switch {
-	case n == 1:
-		note = "[1 image]"
-	case n > 1:
-		note = fmt.Sprintf("[%d images]", n)
-	default:
+	case images == 1:
+		notes = append(notes, "[1 image]")
+	case images > 1:
+		notes = append(notes, fmt.Sprintf("[%d images]", images))
+	}
+	for _, f := range files {
+		notes = append(notes, "["+f+"]")
+	}
+	if len(notes) == 0 {
 		return text
 	}
+	note := strings.Join(notes, " ")
 	if text == "" {
 		return note
 	}

@@ -170,9 +170,9 @@ const (
 )
 
 // A Prompt is a message waiting to go to the agent: its text and the
-// images with it, each a path the agent's CLI reads. One with no images is
-// kept (in a snapshot) as its text alone, as prompts were before they had
-// images.
+// files with it (Images, images or not), each a path the agent's CLI
+// reads. One with no files is kept (in a snapshot) as its text alone, as
+// prompts were before they had files.
 type Prompt struct {
 	Text   string   `json:"text"`
 	Images []string `json:"images,omitempty"`
@@ -195,7 +195,34 @@ func (p *Prompt) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, (*plain)(p))
 }
 
-// imageNames are the names images are kept under: the last element of
+// filesHead begins the text that hands an agent a message's files: their
+// paths, one to a line, to open as it does any file.
+const filesHead = "[psps: files with this message]"
+
+func filesNote(paths []string, read string) string {
+	return filesHead + "\nYour operator attached these files to this message. " + read + "\n" + strings.Join(paths, "\n")
+}
+
+// notePaths are the paths a files note names; ok is whether text is one.
+// head is the note's head, or one of its heads from before.
+func notePaths(text string, heads ...string) (paths []string, ok bool) {
+	for _, h := range append(heads, filesHead) {
+		if strings.HasPrefix(text, h) {
+			ok = true
+		}
+	}
+	if !ok {
+		return nil, false
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, "/") {
+			paths = append(paths, l)
+		}
+	}
+	return paths, true
+}
+
+// imageNames are the names files are kept under: the last element of
 // each path.
 func imageNames(paths []string) []string {
 	if len(paths) == 0 {
@@ -217,11 +244,11 @@ type Driver interface {
 	// Next returns lines to write to the agent now. Call it only when caught
 	// up with the log; it never returns the same line twice.
 	Next() [][]byte
-	// Send queues a message: text, and images, each the path of a file
+	// Send queues a message: text, and files (images or not), each a path
 	// the agent's CLI can read, for it to see with the text.
 	Send(text string, images ...string)
 	// Rewind takes the conversation back to just before the user message
-	// the log carries at src and sends text (and images) in its place: the
+	// the log carries at src and sends text (and files) in its place: the
 	// agent forgets that message and everything after it. Files stay as
 	// they are. Only an agent with nothing in flight goes back, and the log
 	// says when it did (a rewind event).

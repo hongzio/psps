@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -87,7 +88,7 @@ func TestImagesGoWithAMessage(t *testing.T) {
 	e.waitFor("first answer", func() bool { return e.hasAssistant(a.ID, "echo: one") })
 
 	png, jpg := imageName(testPNG, ".png"), imageName(testJPG, ".jpg")
-	if _, err := m.MessageWith(ctx, a.ID, api.Message{Text: "look", Images: []api.Image{{Data: testPNG}, {Data: testJPG}}}); err != nil {
+	if _, err := m.MessageWith(ctx, a.ID, api.Message{Text: "look", Files: []api.Attachment{{Data: testPNG}, {Data: testJPG}}}); err != nil {
 		t.Fatal(err)
 	}
 	e.waitFor("the images seen", func() bool { return e.hasAssistant(a.ID, "echo: look +"+png+","+jpg) })
@@ -108,7 +109,7 @@ func TestImagesGoWithAMessage(t *testing.T) {
 	}
 
 	// Images alone.
-	if _, err := m.MessageWith(ctx, a.ID, api.Message{Images: []api.Image{{Data: testPNG}}}); err != nil {
+	if _, err := m.MessageWith(ctx, a.ID, api.Message{Files: []api.Attachment{{Data: testPNG}}}); err != nil {
 		t.Fatal(err)
 	}
 	e.waitFor("the image alone seen", func() bool { return e.hasAssistant(a.ID, "echo:  +"+png) })
@@ -120,7 +121,7 @@ func TestImagesGoWithAMessage(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Type") != "image/png" || !bytes.Equal(w.Body.Bytes(), testPNG) {
 		t.Fatalf("GET %d %q", w.Code, w.Header().Get("Content-Type"))
 	}
-	for _, name := range []string{"..%2Fpsps.db", strings.Repeat("0", 64) + ".png", png + ".svg"} {
+	for _, name := range []string{"..%2Fpsps.db", strings.Repeat("0", 64) + ".png", png + ".svg", strings.Repeat("0", 64) + "-a%0Ab", strings.Repeat("0", 64) + "-"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/v1/attachments/"+name, nil))
 		if w.Code != http.StatusNotFound {
@@ -128,16 +129,67 @@ func TestImagesGoWithAMessage(t *testing.T) {
 		}
 	}
 
-	// Refused: what is not an image, too many, and a command of psps's.
+	// Any other file is kept under the name it was sent with, and the web
+	// only downloads it.
+	doc := []byte("%PDF-1.7 a report")
+	docName := imageName(doc, "-보고서 v2.pdf")
+	if _, err := m.MessageWith(ctx, a.ID, api.Message{Text: "read", Files: []api.Attachment{{Name: "C:\\tmp\\보고서 v2.pdf", Data: doc}}}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the file seen", func() bool {
+		return slices.ContainsFunc(e.events(a.ID), func(ev event.Event) bool {
+			return ev.Kind == event.KindAssistant && strings.HasPrefix(ev.Text, "echo: [psps: files with this message]") && strings.HasSuffix(ev.Text, "/"+docName)
+		})
+	})
+	if got := e.imageSyncs()[dir+"/"+docName]; !bytes.Equal(got, doc) {
+		t.Fatalf("synced %q", got)
+	}
+	if ev := e.userEvent(a.ID, "read"); !reflect.DeepEqual(ev.Images, []string{docName}) {
+		t.Fatalf("shown %+v", ev)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/v1/attachments/"+url.PathEscape(docName), nil))
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/octet-stream" ||
+		w.Header().Get("Content-Disposition") != "attachment; filename*=utf-8''%EB%B3%B4%EA%B3%A0%EC%84%9C%20v2.pdf" || !bytes.Equal(w.Body.Bytes(), doc) {
+		t.Fatalf("GET %d %v", w.Code, w.Header())
+	}
+	// Sent again by a rewind, it keeps its name.
+	if err := m.Rewind(a.ID, e.userEvent(a.ID, "read").ID, "read again"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the file sent again", func() bool {
+		return slices.ContainsFunc(e.events(a.ID), func(ev event.Event) bool {
+			return ev.Kind == event.KindUser && ev.Text == "read again" && reflect.DeepEqual(ev.Images, []string{docName})
+		})
+	})
+
+	// Refused: an empty file, too many, and a command of psps's.
 	for _, msg := range []api.Message{
-		{Text: "x", Images: []api.Image{{Data: []byte("plain text, not an image")}}},
-		{Text: "x", Images: []api.Image{{}}},
-		{Text: "x", Images: slices.Repeat([]api.Image{{Data: testPNG}}, maxImages+1)},
-		{Text: "/model gpt-5", Images: []api.Image{{Data: testPNG}}},
-		{Text: "/btw what is this?", Images: []api.Image{{Data: testPNG}}},
+		{Text: "x", Files: []api.Attachment{{}}},
+		{Text: "x", Files: slices.Repeat([]api.Attachment{{Data: testPNG}}, maxFiles+1)},
+		{Text: "/model gpt-5", Files: []api.Attachment{{Data: testPNG}}},
+		{Text: "/btw what is this?", Files: []api.Attachment{{Data: testPNG}}},
 	} {
 		if _, err := m.MessageWith(ctx, a.ID, msg); !badRequestErr(err) {
-			t.Fatalf("%q with %d image(s): %v", msg.Text, len(msg.Images), err)
+			t.Fatalf("%q with %d image(s): %v", msg.Text, len(msg.Files), err)
+		}
+	}
+}
+
+// A file's name is kept as it came, but for what would break a path or a
+// line, and cut short if long.
+func TestFileNames(t *testing.T) {
+	long := strings.Repeat("가", 60) + ".csv"
+	for in, want := range map[string]string{
+		"report.pdf": "report.pdf", "dir/sub/a b.txt": "a b.txt", `C:\x\y.log`: "y.log",
+		"a\nb\x00c": "a_b_c", "  ": "file", "..": "file", "bad\xffutf8": "bad_utf8",
+		long: strings.Repeat("가", 38) + ".csv",
+	} {
+		if got := fileName(in); got != want {
+			t.Errorf("fileName(%q) = %q, want %q", in, got, want)
+		}
+		if got := fileName(in); !keptName(strings.Repeat("a", 64) + "-" + got) {
+			t.Errorf("%q is not a kept name", got)
 		}
 	}
 }
@@ -155,7 +207,7 @@ func TestARewindKeepsTheImages(t *testing.T) {
 	}
 	e.waitFor("first answer", func() bool { return e.hasAssistant(a.ID, "echo: one") })
 	png := imageName(testPNG, ".png")
-	if _, err := m.MessageWith(ctx, a.ID, api.Message{Text: "look", Images: []api.Image{{Data: testPNG}}}); err != nil {
+	if _, err := m.MessageWith(ctx, a.ID, api.Message{Text: "look", Files: []api.Attachment{{Data: testPNG}}}); err != nil {
 		t.Fatal(err)
 	}
 	e.waitFor("the image seen", func() bool { return e.hasAssistant(a.ID, "echo: look +"+png) })
@@ -183,13 +235,13 @@ func TestDeletingAnAgentLetsGoOfItsImages(t *testing.T) {
 	m.attachDir = t.TempDir()
 	png, jpg := imageName(testPNG, ".png"), imageName(testJPG, ".jpg")
 	var ids []string
-	for i, imgs := range [][]api.Image{{{Data: testPNG}, {Data: testJPG}}, {{Data: testPNG}}} {
+	for i, imgs := range [][]api.Attachment{{{Data: testPNG}, {Data: testJPG}}, {{Data: testPNG}}} {
 		a, err := m.CreateAgent(ctx, api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Prompt: "one"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		e.waitFor("first answer", func() bool { return e.hasAssistant(a.ID, "echo: one") })
-		if _, err := m.MessageWith(ctx, a.ID, api.Message{Text: "look", Images: imgs}); err != nil {
+		if _, err := m.MessageWith(ctx, a.ID, api.Message{Text: "look", Files: imgs}); err != nil {
 			t.Fatal(err)
 		}
 		e.waitFor("the images seen", func() bool {

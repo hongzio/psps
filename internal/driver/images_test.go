@@ -10,9 +10,15 @@ import (
 	"github.com/hongzio/psps/internal/shimproto"
 )
 
+// Files as psps keeps them: two images and a PDF.
 const (
-	imgA = "/home/agent/.local/share/psps/attachments/aa.png"
-	imgB = "/home/agent/.local/share/psps/attachments/bb.jpg"
+	nameA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"
+	nameB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.jpg"
+	nameC = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc-보고서 v2.pdf"
+	dir   = "/home/agent/.local/share/psps/attachments/"
+	imgA  = dir + nameA
+	imgB  = dir + nameB
+	docC  = dir + nameC
 )
 
 // claudeUsers are the user messages among the lines d writes next, as
@@ -62,7 +68,7 @@ func TestClaudeImagesGoAsPathsToRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	bs := m.Message.Content
-	if len(bs) != 2 || bs[0].Text != "what is wrong here?" || !strings.HasPrefix(bs[1].Text, clImagesHead) ||
+	if len(bs) != 2 || bs[0].Text != "what is wrong here?" || !strings.HasPrefix(bs[1].Text, filesHead) ||
 		!strings.Contains(bs[1].Text, "Read tool") || !strings.HasSuffix(bs[1].Text, "\n"+imgA+"\n"+imgB) {
 		t.Fatalf("content %+v", bs)
 	}
@@ -72,7 +78,7 @@ func TestClaudeImagesGoAsPathsToRead(t *testing.T) {
 		t.Fatalf("note %q", bs[1].Text)
 	}
 	e, ok := userEvent(d.Observe(tp.in(ls[0])))
-	if !ok || e.Text != "what is wrong here?" || !reflect.DeepEqual(e.Images, []string{"aa.png", "bb.jpg"}) {
+	if !ok || e.Text != "what is wrong here?" || !reflect.DeepEqual(e.Images, []string{nameA, nameB}) {
 		t.Fatalf("shown %+v", e)
 	}
 
@@ -80,10 +86,27 @@ func TestClaudeImagesGoAsPathsToRead(t *testing.T) {
 	d.Send("", imgA)
 	ls = claudeUsers(t, d)
 	json.Unmarshal([]byte(ls[0]), &m)
-	if len(m.Message.Content) != 1 || !strings.HasPrefix(m.Message.Content[0].Text, clImagesHead) {
+	if len(m.Message.Content) != 1 || !strings.HasPrefix(m.Message.Content[0].Text, filesHead) {
 		t.Fatalf("content %+v", m.Message.Content)
 	}
-	if e, _ := userEvent(d.Observe(tp.in(ls[0]))); e.Text != "" || !reflect.DeepEqual(e.Images, []string{"aa.png"}) {
+	if e, _ := userEvent(d.Observe(tp.in(ls[0]))); e.Text != "" || !reflect.DeepEqual(e.Images, []string{nameA}) {
+		t.Fatalf("shown %+v", e)
+	}
+
+	// Any other file goes the same way, its name kept.
+	d.Send("read this", imgA, docC)
+	ls = claudeUsers(t, d)
+	json.Unmarshal([]byte(ls[0]), &m)
+	if bs := m.Message.Content; len(bs) != 2 || !strings.HasSuffix(bs[1].Text, "\n"+imgA+"\n"+docC) {
+		t.Fatalf("content %+v", bs)
+	}
+	if e, _ := userEvent(d.Observe(tp.in(ls[0]))); e.Text != "read this" || !reflect.DeepEqual(e.Images, []string{nameA, nameC}) {
+		t.Fatalf("shown %+v", e)
+	}
+
+	// A message from before files, with its images' note, is read as it was.
+	old := `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"old"},{"type":"text","text":"[psps: images with this message]\nYour operator attached these images to this message. Look at each with your Read tool before you answer:\n` + imgB + `"}]}}`
+	if e, _ := userEvent(d.Observe(tp.in(old))); e.Text != "old" || !reflect.DeepEqual(e.Images, []string{nameB}) {
 		t.Fatalf("shown %+v", e)
 	}
 
@@ -109,10 +132,10 @@ func TestClaudeForkSendsImagesWithItsNote(t *testing.T) {
 		} `json:"message"`
 	}
 	json.Unmarshal([]byte(ls[0]), &m)
-	if bs := m.Message.Content; len(bs) != 3 || bs[0].Text != clForkNote || bs[1].Text != "and this?" || !strings.HasPrefix(bs[2].Text, clImagesHead) {
+	if bs := m.Message.Content; len(bs) != 3 || bs[0].Text != clForkNote || bs[1].Text != "and this?" || !strings.HasPrefix(bs[2].Text, filesHead) {
 		t.Fatalf("content %+v", bs)
 	}
-	if e, _ := userEvent(d.Observe(tp.in(ls[0]))); e.Text != "and this?" || !reflect.DeepEqual(e.Images, []string{"aa.png"}) {
+	if e, _ := userEvent(d.Observe(tp.in(ls[0]))); e.Text != "and this?" || !reflect.DeepEqual(e.Images, []string{nameA}) {
 		t.Fatalf("shown %+v", e)
 	}
 }
@@ -147,7 +170,7 @@ func TestCodexImagesGoAsLocalImages(t *testing.T) {
 		t.Fatalf("input %v", in)
 	}
 	e, ok := userEvent(d.Observe(tp.in(l)))
-	if !ok || e.Text != "what is wrong here?" || !reflect.DeepEqual(e.Images, []string{"aa.png", "bb.jpg"}) {
+	if !ok || e.Text != "what is wrong here?" || !reflect.DeepEqual(e.Images, []string{nameA, nameB}) {
 		t.Fatalf("shown %+v", e)
 	}
 	d.Observe(tp.out(`{"method":"turn/started","params":{"turn":{"id":"tu-1"}}}`))
@@ -168,7 +191,20 @@ func TestCodexImagesGoAsLocalImages(t *testing.T) {
 	if !reflect.DeepEqual(in, []map[string]any{{"type": "localImage", "path": imgB}}) {
 		t.Fatalf("input %v", in)
 	}
-	if e, _ := userEvent(d.Observe(tp.in(l))); e.Text != "" || !reflect.DeepEqual(e.Images, []string{"bb.jpg"}) {
+	if e, _ := userEvent(d.Observe(tp.in(l))); e.Text != "" || !reflect.DeepEqual(e.Images, []string{nameB}) {
+		t.Fatalf("shown %+v", e)
+	}
+	d.Observe(tp.out(`{"method":"turn/started","params":{"turn":{"id":"tu-3"}}}`))
+	d.Observe(tp.out(`{"method":"turn/completed","params":{"turn":{"id":"tu-3","status":"completed"}}}`))
+
+	// Any other file is named in a note of its own, after the images.
+	d.Send("read this", docC, imgA)
+	l, in = turn()
+	if len(in) != 3 || in[0]["text"] != "read this" || in[1]["path"] != imgA || in[2]["type"] != "text" ||
+		!strings.HasPrefix(in[2]["text"].(string), filesHead) || !strings.HasSuffix(in[2]["text"].(string), "\n"+docC) {
+		t.Fatalf("input %v", in)
+	}
+	if e, _ := userEvent(d.Observe(tp.in(l))); e.Text != "read this" || !reflect.DeepEqual(e.Images, []string{nameA, nameC}) {
 		t.Fatalf("shown %+v", e)
 	}
 }

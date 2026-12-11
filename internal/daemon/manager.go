@@ -141,7 +141,7 @@ type Manager struct {
 	// is kept (host.go); "" runs no agent on the Mac.
 	hostRoot string
 	host     hostState
-	// attachDir is where the Mac keeps the images sent with messages
+	// attachDir is where the Mac keeps the files sent with messages
 	// (attachments.go); "" takes none.
 	attachDir string
 
@@ -1453,10 +1453,10 @@ func (m *Manager) Rewind(id string, eventID int64, text string) error {
 	if strings.TrimSpace(text) == "" && len(e.Images) == 0 {
 		return badRequest(errors.New("empty message"))
 	}
-	// The images it had go again with its new text, put in place anew.
+	// The files it had go again with its new text, put in place anew.
 	var at attached
 	if len(e.Images) > 0 {
-		imgs, err := m.keptImages(e.Images)
+		imgs, err := m.keptFiles(e.Images)
 		if err != nil {
 			return err
 		}

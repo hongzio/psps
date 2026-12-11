@@ -370,9 +370,18 @@ func (c *codex) Next() [][]byte {
 			input = append(input, map[string]any{"type": "text", "text": p.Text})
 		}
 		// Codex reads a local image itself, in the isolation, and makes a
-		// big one small enough to send.
+		// big one small enough to send; any other file it is told of, to
+		// open as it does any.
+		var files []string
 		for _, path := range p.Images {
-			input = append(input, map[string]any{"type": "localImage", "path": path})
+			if event.IsImage(path[strings.LastIndexByte(path, '/')+1:]) {
+				input = append(input, map[string]any{"type": "localImage", "path": path})
+			} else {
+				files = append(files, path)
+			}
+		}
+		if len(files) > 0 {
+			input = append(input, map[string]any{"type": "text", "text": filesNote(files, "Look at each before you answer:")})
 		}
 		params := map[string]any{"threadId": c.threadID,
 			"input":          input,
@@ -488,7 +497,11 @@ func (c *codex) observeIn(rec shimproto.Record, m rpcMsg) []event.Event {
 			for _, in := range p.Input {
 				switch in.Type {
 				case "text":
-					parts = append(parts, in.Text)
+					if ps, ok := notePaths(in.Text); ok {
+						images = append(images, ps...)
+					} else {
+						parts = append(parts, in.Text)
+					}
 				case "localImage":
 					images = append(images, in.Path)
 				}

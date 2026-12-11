@@ -89,7 +89,7 @@ func (c *convo) apply(e event.Event) {
 	}
 	switch e.Kind {
 	case event.KindUser:
-		en := &entry{kind: eUser, text: event.WithImages(e.Text, len(e.Images))}
+		en := &entry{kind: eUser, text: event.WithImages(e.Text, e.Images)}
 		if l, ok := mailproxy.ReadLetter(e.Text); ok {
 			en.from, en.text = fmt.Sprintf("✉ Mail #%d from %s · %s", l.ID, l.From, l.Isolation), l.Body
 		} else if l, ok := driver.ReadPeerLetter(e.Text); ok {

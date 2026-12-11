@@ -204,31 +204,36 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// clImagesHead begins the text block that hands claude a message's images:
-// their paths, for its Read tool, which shows it an image and makes a big
-// one small enough to send. An @path would attach one without a tool call,
-// but claude leaves out, without a word, any file over 256 KB, as a
-// screenshot often is (measured on 2.1.327).
+// Claude is handed a message's files, images or not, as their paths, for
+// its Read tool, which shows it an image, a PDF or text and makes a big one
+// small enough to send. An @path would attach one without a tool call, but
+// claude leaves out, without a word, any file over 256 KB, as a screenshot
+// often is (measured on 2.1.327). Messages before files were images only
+// had a note of their own (clImagesHead).
 const clImagesHead = "[psps: images with this message]"
 
-func clImagesNote(paths []string) string {
-	return clImagesHead + "\nYour operator attached these images to this message. Look at each with your Read tool before you answer:\n" + strings.Join(paths, "\n")
+func clFilesNote(paths []string) string {
+	return filesNote(paths, "Look at each before you answer, with your Read tool where it opens one:")
 }
 
-// clImages are the paths a message's images note names.
-func clImages(bs []clBlock) []string {
+// clFiles are the paths a message's files note names.
+func clFiles(bs []clBlock) []string {
 	var out []string
 	for _, b := range bs {
-		if b.Type != "text" || !strings.HasPrefix(b.Text, clImagesHead) {
+		if b.Type != "text" {
 			continue
 		}
-		for _, l := range strings.Split(b.Text, "\n") {
-			if strings.HasPrefix(l, "/") {
-				out = append(out, l)
-			}
+		if ps, ok := notePaths(b.Text, clImagesHead); ok {
+			out = append(out, ps...)
 		}
 	}
 	return out
+}
+
+// clFilesNoted says whether text is a files note.
+func clFilesNoted(text string) bool {
+	_, ok := notePaths(text, clImagesHead)
+	return ok
 }
 
 // clForkNote tells a fork (a /btw subagent too) that the session it was
@@ -521,7 +526,7 @@ func (c *claude) Next() [][]byte {
 			bs = append(bs, map[string]any{"type": "text", "text": p.Text})
 		}
 		if len(p.Images) > 0 {
-			bs = append(bs, map[string]any{"type": "text", "text": clImagesNote(p.Images)})
+			bs = append(bs, map[string]any{"type": "text", "text": clFilesNote(p.Images)})
 		}
 		var content any = bs
 		if len(bs) == 1 && len(p.Images) == 0 {
@@ -599,7 +604,7 @@ func blockText(raw json.RawMessage) string {
 	}
 	var parts []string
 	for _, b := range bs {
-		if b.Type == "text" && b.Text != clForkNote && !strings.HasPrefix(b.Text, clImagesHead) {
+		if b.Type == "text" && b.Text != clForkNote && !clFilesNoted(b.Text) {
 			parts = append(parts, b.Text)
 		}
 	}
@@ -688,7 +693,7 @@ func (c *claude) observeIn(rec shimproto.Record, m clMessage) []event.Event {
 		c.userTurn()
 		e := c.text(rec, event.KindUser, "", blockText(msg.Content))
 		_, bs := blocks(msg.Content)
-		e.Images = imageNames(clImages(bs))
+		e.Images = imageNames(clFiles(bs))
 		return []event.Event{e}
 	case "control_request":
 		var r struct {

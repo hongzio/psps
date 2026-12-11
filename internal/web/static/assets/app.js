@@ -144,8 +144,9 @@ const S = {
   // What is typed to each agent and not yet sent, kept in this browser so
   // that another agent, another page or a reload does not lose it.
   drafts: new Map((() => { try { const v = JSON.parse(localStorage.getItem('psps.drafts') || '{}'); return v && typeof v === 'object' ? Object.entries(v).filter(([, t]) => typeof t === 'string' && t) : [] } catch { return [] } })()),
-  // Images pasted, dropped or picked for each agent's next message, as
-  // { url (data:), b64, size }: in this page only, so a reload loses them.
+  // Files pasted, dropped or picked for each agent's next message, as
+  // { name, b64, size, url (data:, of an image) }: in this page only, so a
+  // reload loses them.
   images: new Map(),
   // What is picked and typed for a question an agent asks, by its ID.
   answering: {},
@@ -1250,7 +1251,7 @@ async function send(text, images) {
   }
   return await guarded(async () => {
     // One of psps's own commands is done, not sent, and says what it did.
-    const r = await api('POST', `/v1/agents/${id}/messages`, images?.length ? { text, images: images.map((im) => ({ data: im.b64 })) } : { text })
+    const r = await api('POST', `/v1/agents/${id}/messages`, images?.length ? { text, files: images.map((f) => ({ name: f.name, data: f.b64 })) } : { text })
     // /btw: its subagent answers in the drawer.
     // A list asked for at the same time may win over this one's and not
     // have it yet: ask again until it is there.
@@ -3322,7 +3323,7 @@ function foldIn(box) {
   // Every measure first, then every change, so the layout is worked out once.
   const todo = []
   for (const b of box.querySelectorAll('[data-fold]')) {
-    // A message of images alone has no text to fold.
+    // A message of files alone has no text to fold.
     const body = b.querySelector(':scope > .msg-body')
     const w = body?.clientWidth
     if (!w || foldWidth.get(b) === w) continue
@@ -3608,7 +3609,7 @@ function editView(en, a) {
   const note = !ok ? 'The agent is busy; resend once it is idle, or stop it.'
     : 'The agent forgets this message and everything after it; files stay as they are.' +
       (gone ? ` That includes ${gone}, not sent again.` : '') +
-      (en.images?.length ? ` Its ${en.images.length === 1 ? 'image goes' : 'images go'} with it again.` : '')
+      (en.images?.length ? ` Its ${en.images.length === 1 ? 'file goes' : 'files go'} with it again.` : '')
   return h('div', { class: 'msg-edit' }, msgImages(en.images), ta,
     h('div', { class: 'note' }, note),
     h('div', { class: 'actions' },
@@ -3990,7 +3991,7 @@ function composer(a) {
     const images = S.images.get(a.id) || []
     if ((!text && !images.length) || sending) return
     if (images.length) {
-      // Images take a while to go; they and the text stay until the
+      // Files take a while to go; they and the text stay until the
       // message is in, so one refused loses nothing.
       sending = true
       wrap.classList.add('sending')
@@ -4011,17 +4012,18 @@ function composer(a) {
     if (!agentById(a.id)?.name) await guarded(refreshAgents)
   }
   ta.addEventListener('input', () => { setDraft(a.id, ta.value); grow() })
-  // An image on the clipboard goes with the message; text wins where both
-  // are, as a sheet's cells copied come with a picture of them too.
+  // A file on the clipboard (an image, or one copied in Finder) goes with
+  // the message; text wins where both are, as a sheet's cells copied come
+  // with a picture of them too.
   ta.addEventListener('paste', (e) => {
     const dt = e.clipboardData
     if (!dt || a.archived_at || (dt.getData('text/plain') && dt.getData('text/html'))) return
-    const files = [...dt.items].filter((it) => it.kind === 'file' && it.type.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean)
+    const files = [...dt.items].filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter(Boolean)
     if (!files.length) return
     e.preventDefault()
     addImages(a, files)
   })
-  const pick = h('input', { type: 'file', accept: imageTypes.join(','), multiple: true, hidden: true })
+  const pick = h('input', { type: 'file', multiple: true, hidden: true })
   pick.addEventListener('change', () => { addImages(a, [...pick.files]); pick.value = '' })
   const done = completer(a, ta, submit)
   ta.addEventListener('keydown', (e) => {
@@ -4040,15 +4042,15 @@ function composer(a) {
       ta,
       pick,
       h('button', {
-        class: 'icon-btn image-btn', 'aria-label': 'Add images', title: 'Add images (or paste or drop them)',
+        class: 'icon-btn image-btn', 'aria-label': 'Attach files', title: 'Attach files (or paste or drop them)',
         disabled: !!a.archived_at, onclick: () => pick.click(),
-      }, icon('image')),
+      }, icon('paperclip')),
       h('button', {
         class: 'icon-btn settings-btn' + (S.settingsOpen ? ' on' : ''), 'aria-label': 'Agent settings', title: 'Agent settings',
         disabled: !!a.archived_at, onclick: () => { S.settingsOpen = !S.settingsOpen; renderSettings(a) },
       }, icon('settings')),
       sendButton(a, ta, submit)))
-  // Images dropped anywhere on the message box go with the message.
+  // Files dropped anywhere on the message box go with the message.
   const dragged = (e) => !a.archived_at && [...(e.dataTransfer?.types || [])].includes('Files')
   wrap.addEventListener('dragover', (e) => { if (!dragged(e)) return; e.preventDefault(); wrap.classList.add('dropping') })
   wrap.addEventListener('dragleave', (e) => { if (!wrap.contains(e.relatedTarget)) wrap.classList.remove('dropping') })
@@ -4062,30 +4064,35 @@ function composer(a) {
   return wrap
 }
 
-// ---- Images for a message: kept in the page (S.images) until it goes,
-// shown above the message box, each with its own remove button.
+// ---- Files for a message, images or not: kept in the page (S.images)
+// until it goes, shown above the message box, each with its own remove
+// button.
 
 const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
-const imageMax = 20 << 20
-const imagesMax = 10
+const fileMax = 20 << 20
+const filesMax = 10
 
-function readImage(file) {
+function readFile(file) {
   return new Promise((ok, fail) => {
     const r = new FileReader()
-    r.onload = () => ok({ url: r.result, b64: r.result.slice(r.result.indexOf(',') + 1), size: file.size })
-    r.onerror = () => fail(r.error || new Error('could not read the image'))
+    r.onload = () => ok({
+      name: file.name || 'file', size: file.size, b64: r.result.slice(r.result.indexOf(',') + 1),
+      url: imageTypes.includes(file.type) ? r.result : null,
+    })
+    r.onerror = () => fail(r.error || new Error(`could not read ${file.name || 'the file'}`))
     r.readAsDataURL(file)
   })
 }
 
 async function addImages(a, files) {
   const list = S.images.get(a.id) || []
-  const what = (f) => f.name && f.name !== 'image.png' ? f.name : 'The image'
+  const what = (f) => f.name && f.name !== 'image.png' ? f.name : 'The file'
   for (const f of files) {
-    if (list.length >= imagesMax) { toast(`A message takes up to ${imagesMax} images`, true); break }
-    if (!imageTypes.includes(f.type)) { toast(`${what(f)} is not a PNG, JPEG, GIF or WebP image`, true); continue }
-    if (f.size > imageMax) { toast(`${what(f)} is ${(f.size / (1 << 20)).toFixed(1)} MiB; one may be up to ${imageMax >> 20} MiB`, true); continue }
-    const im = await guarded(() => readImage(f))
+    if (list.length >= filesMax) { toast(`A message takes up to ${filesMax} files`, true); break }
+    // A folder dropped is a file of no type and size, which cannot be read.
+    if (!f.type && !f.size) { toast(`${what(f)} is empty or a folder`, true); continue }
+    if (f.size > fileMax) { toast(`${what(f)} is ${(f.size / (1 << 20)).toFixed(1)} MiB; one may be up to ${fileMax >> 20} MiB`, true); continue }
+    const im = await guarded(() => readFile(f))
     if (im) list.push(im)
   }
   if (list.length) S.images.set(a.id, list)
@@ -4093,23 +4100,32 @@ async function addImages(a, files) {
   if (list.length && S.sel === a.id) document.querySelector('.composer textarea')?.focus()
 }
 
+const fmtKiB = (n) => n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KiB` : `${(n / (1 << 20)).toFixed(1)} MiB`
+
 function renderTray(a) {
   const slot = document.getElementById('images-slot')
   if (!slot || S.sel !== a.id) return
   const list = S.images.get(a.id) || []
-  slot.replaceChildren(...list.map((im, i) => h('div', { class: 'tray-img', title: `${(im.size / 1024).toFixed(0)} KiB` },
-    h('img', { src: im.url, alt: `Image ${i + 1}` }),
+  slot.replaceChildren(...list.map((f, i) => h('div', { class: f.url ? 'tray-img' : 'tray-img tray-file', title: `${f.name} · ${fmtKiB(f.size)}` },
+    f.url ? h('img', { src: f.url, alt: `Image ${i + 1}` }) : [icon('file-text'), h('span', { class: 'tray-name' }, f.name)],
     h('button', {
-      type: 'button', class: 'tray-x', 'aria-label': `Remove image ${i + 1}`, title: 'Remove',
+      type: 'button', class: 'tray-x', 'aria-label': `Remove ${f.name}`, title: 'Remove',
       onclick: () => { list.splice(i, 1); if (!list.length) S.images.delete(a.id); renderTray(a) },
     }, icon('x')))))
 }
 
-// msgImages are the images a message went with, each a link to it whole.
+// psps keeps an image a message went with under its sha256 and extension,
+// any other file under its sha256, a dash and its own name.
+const isImageName = (n) => /^[0-9a-f]{64}\.(png|jpg|gif|webp)$/.test(n)
+const attachmentName = (n) => /^[0-9a-f]{64}-./.test(n) ? n.slice(65) : n
+
+// msgImages are the files a message went with: an image shown, a link to
+// it whole; any other file a link that downloads it.
 function msgImages(names) {
   if (!names?.length) return null
   return h('div', { class: 'msg-images' }, ...names.map((n, i) => {
     const src = `/v1/attachments/${encodeURIComponent(n)}`
+    if (!isImageName(n)) return h('a', { class: 'msg-file', href: src, download: attachmentName(n), title: `Download ${attachmentName(n)}` }, icon('file-text'), h('span', null, attachmentName(n)))
     return h('a', { href: src, target: '_blank', rel: 'noopener', title: 'Open the image' }, h('img', { src, alt: `Image ${i + 1}`, loading: 'lazy' }))
   }))
 }
@@ -4124,7 +4140,7 @@ function sendButton(a, ta, submit) {
   const outside = (e) => { if (!wrap.contains(e.target)) close() }
   const todo = (auto) => guarded(async () => {
     close()
-    if (S.images.get(a.id)?.length) { toast('A TODO keeps text only: send the images with a message, or remove them', true); return }
+    if (S.images.get(a.id)?.length) { toast('A TODO keeps text only: send the files with a message, or remove them', true); return }
     const text = ta.value.trim()
     if (!text) { ta.focus(); return }
     await api('POST', `/v1/agents/${enc(a.id)}/todos`, { text, auto })
@@ -6798,7 +6814,12 @@ function entryText(en) {
   return en.text
 }
 
-const imagesLabel = (names) => !names?.length ? '' : names.length === 1 ? '[1 image]' : `[${names.length} images]`
+// imagesLabel says what files a message went with: images counted, other
+// files named.
+function imagesLabel(names) {
+  const n = (names || []).filter(isImageName).length
+  return [n === 1 ? '[1 image]' : n ? `[${n} images]` : '', ...(names || []).filter((x) => !isImageName(x)).map((x) => `[${attachmentName(x)}]`)].filter(Boolean).join(' ')
+}
 
 function findEntry(c, ev) {
   for (const en of c.entries) {

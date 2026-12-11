@@ -4,8 +4,8 @@ import (
 	"database/sql"
 )
 
-// Attachments: the images sent to agents with their messages. psps keeps
-// each once, under its name (its sha256 and extension), on the Mac and in
+// Attachments: the files sent to agents with their messages. psps keeps
+// each once, under its name (its sha256 and more), on the Mac and in
 // the home of each isolation it went to. A row says an agent holds one: its
 // conversation shows it, so it stays while the agent does. A fork holds
 // what the agent it was forked from held, its conversation being a copy.

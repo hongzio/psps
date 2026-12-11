@@ -548,12 +548,15 @@ type Models struct {
 
 type Message struct {
 	Text string `json:"text"`
-	// Images go with Text, which may then be empty: PNG, JPEG, GIF or
-	// WebP, each its bytes (base64 in JSON).
-	Images []Image `json:"images,omitempty"`
+	// Files go with Text, which may then be empty: images or any other
+	// file.
+	Files []Attachment `json:"files,omitempty"`
 }
 
-type Image struct {
+// An Attachment is a file sent with a message: its name, which a file
+// that is not an image is kept under, and its bytes (base64 in JSON).
+type Attachment struct {
+	Name string `json:"name,omitempty"`
 	Data []byte `json:"data"`
 }
 
