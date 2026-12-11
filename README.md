@@ -436,7 +436,7 @@ fetches one from a GitHub repository instead (a private one with
 
 - 📖 **[The reference](docs/REFERENCE.md)**: every command, flag and guarantee, in depth
 - ⚖️ [What each agent CLI supports](docs/CLI-SUPPORT.md): Claude Code, Codex, side by side
-- 🤝 [Teams](docs/REFERENCE.md#teams) · [Mail](docs/REFERENCE.md#mail) · [Cron](docs/REFERENCE.md#cron) · [Control](docs/REFERENCE.md#control) · [Jobs](docs/REFERENCE.md#jobs)
+- 🤝 [Teams](docs/REFERENCE.md#teams) · [Mail](docs/REFERENCE.md#mail) · [Cron](docs/REFERENCE.md#cron) · [Todo](docs/REFERENCE.md#todo) · [Control](docs/REFERENCE.md#control) · [Jobs](docs/REFERENCE.md#jobs)
 - 🌐 [Bookmarks](docs/REFERENCE.md#bookmarks) · [Files](docs/REFERENCE.md#files) · [Autocompact](docs/REFERENCE.md#autocompact) · [Admin mode](docs/REFERENCE.md#admin-mode)
 - 🔒 [Runtimes: krun and container](docs/REFERENCE.md#runtimes-krun-and-container) · [Network fence](docs/REFERENCE.md#network-fence) · [Credential proxies](docs/REFERENCE.md#credential-proxies) · [Verify](docs/REFERENCE.md#verify)
 - 🛠️ [Build from source](docs/REFERENCE.md#build): `mise install && mise run build`

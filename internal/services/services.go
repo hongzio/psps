@@ -26,6 +26,7 @@ import (
 	"github.com/hongzio/psps/internal/proxy/skillproxy"
 	"github.com/hongzio/psps/internal/proxy/slackproxy"
 	"github.com/hongzio/psps/internal/proxy/teamproxy"
+	"github.com/hongzio/psps/internal/proxy/todoproxy"
 )
 
 // Registry is every credential proxy, in the order they are listed.
@@ -46,6 +47,7 @@ func Registry() *proxy.Registry {
 		portproxy.Service{},
 		mailproxy.Service{},
 		cronproxy.Service{},
+		todoproxy.Service{},
 		askproxy.Service{},
 		teamproxy.Service{},
 		controlproxy.Service{},

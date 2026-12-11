@@ -503,7 +503,7 @@ one to ask, so it does not.
   refuses waits for a new process like the rest. That waits for an idle moment, and a
   change of the isolation's waits too until nothing Claude started runs in the
   background (a shell, a subagent), which would end with the process.
-  An agent's own addresses (`PSPS_MAIL_URL`, `PSPS_CRON_URL`, `PSPS_ASK_URL`,
+  An agent's own addresses (`PSPS_MAIL_URL`, `PSPS_CRON_URL`, `PSPS_TODO_URL`, `PSPS_ASK_URL`,
   `PSPS_TEAM_URL`, `PSPS_CONTROL_URL`, `PSPS_JOB_URL`, `PSPS_KANBAN_URL`,
   `PSPS_AWS_URL`) wait for none of this. Every process starts with all of
   them, whatever is on, and each answers by what is on now. A service turned
@@ -676,8 +676,8 @@ tests included. Inside the isolation they are fixed loopback addresses:
 127.0.0.1:3026   GitHub API GITHUB_API_URL points here
 127.0.0.1:3027   Grafana    GRAFANA_URL points here
 127.0.0.1:3028   Notion     NOTION_MCP_URL; every agent gets it as an MCP server
-127.0.0.1:3029   mail       PSPS_MAIL_URL, each agent's own (see Mail); PSPS_CRON_URL, PSPS_TEAM_URL
-                            and PSPS_CONTROL_URL too (see Cron, Teams, Control)
+127.0.0.1:3029   mail       PSPS_MAIL_URL, each agent's own (see Mail); PSPS_CRON_URL, PSPS_TODO_URL,
+                            PSPS_TEAM_URL and PSPS_CONTROL_URL too (see Cron, Todo, Teams, Control)
 127.0.0.1:3030   Linear     LINEAR_MCP_URL; every agent gets it as an MCP server
 127.0.0.1:3031   KIS        KIS_BASE_URL (KIS_APP_KEY holds a workspace token)
 ```
@@ -1088,6 +1088,30 @@ comes between the two. A run that comes due while its message waits on the
 ```sh
 psps agent cron <id> --add @daily --compact "go over yesterday's alerts"
 ```
+
+## Todo
+
+An agent's TODO (on its top bar in the web) holds prompts put aside for it.
+Apply takes one off the list and into the message you are writing; one marked
+Send when idle is sent by itself, oldest first, one each time a turn ends in
+idle. The API is `GET|POST /v1/agents/<id>/todos` (`{"text", "auto"}`),
+`PATCH /v1/agents/<id>/todos/<n>` (`{"auto"}`) and `DELETE` to take one.
+
+Agents can put todos aside on the same list, where you turn that on:
+
+```sh
+psps iso expose dev todo                   # dev's agents put todos aside
+```
+
+Inside the isolation, `PSPS_TODO_URL` is each agent's own address for its
+todos (on mail's port, at its mail address, so no `psps iso upgrade` is
+needed), and the `psps-todo` skill says how to use it: `GET` lists its todos,
+`POST` puts one aside (`{"text"}`), `DELETE $PSPS_TODO_URL/<n>` removes one.
+An agent reaches its own todos only: it sees yours, and removes those it put
+aside; you take or remove any. Only you mark one Send when idle, so an agent
+cannot keep itself busy with todos of its own: it puts one aside, and you
+decide when it is sent. The web marks those "put aside by the agent". An agent
+keeps at most fifty.
 
 ## Ask
 

@@ -3051,6 +3051,7 @@ async function openTodos(a) {
   const row = (t) => h('div', { class: 'todo' + (t.auto ? ' auto' : '') },
     h('div', { class: 'todo-text' }, clip(t.text, 6)),
     h('div', { class: 'todo-actions' },
+      t.self ? h('span', { class: 'chip', title: 'The agent put this aside itself, with the todo service' }, 'put aside by the agent') : null,
       h('label', { class: 'check todo-auto', title: autoTitle },
         h('input', { type: 'checkbox', checked: !!t.auto, onchange: (e) => setAuto(t, e.target.checked) }), 'Send when idle'),
       h('button', { type: 'button', class: 'btn small ghost danger', onclick: () => remove(t) }, 'Delete'),

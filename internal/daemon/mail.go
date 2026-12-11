@@ -24,6 +24,7 @@ import (
 	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
 	"github.com/hongzio/psps/internal/proxy/teamproxy"
+	"github.com/hongzio/psps/internal/proxy/todoproxy"
 	"github.com/hongzio/psps/internal/store"
 )
 
@@ -77,6 +78,7 @@ func (m *Manager) agentEnv(a store.Agent) []string {
 	for _, v := range [][2]string{
 		{"MAIL_URL", mailproxy.URL(tok)},
 		{"CRON_URL", cronproxy.URL(tok)},
+		{"TODO_URL", todoproxy.URL(tok)},
 		{"ASK_URL", askproxy.URL(tok)},
 		{"TEAM_URL", teamproxy.URL(tok)},
 		{"CONTROL_URL", controlproxy.URL(tok)},
@@ -207,6 +209,7 @@ func (m *Manager) mailHandler(iso string) http.Handler {
 		reply(w, v, err)
 	})
 	m.cronRoutes(mux, iso)
+	m.todoRoutes(mux, iso)
 	m.askRoutes(mux, iso)
 	m.teamRoutes(mux, iso)
 	m.approverRoutes(mux, iso)
@@ -215,7 +218,7 @@ func (m *Manager) mailHandler(iso string) http.Handler {
 	m.kanbanRoutes(mux, iso)
 	m.awsRoutes(mux, iso)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, nil, httpError{http.StatusNotFound, errors.New(`mail: there is GET "$PSPS_MAIL_URL/agents" and POST "$PSPS_MAIL_URL/send?to=AGENT" (the psps-mail skill), "$PSPS_CRON_URL" (the psps-cron skill), "$PSPS_ASK_URL" (the psps-ask skill), "$PSPS_TEAM_URL" (the psps-team skill), "$PSPS_CONTROL_URL" (the psps-control skill), "$PSPS_JOB_URL" (the psps-job skill), and "$PSPS_KANBAN_URL" (the psps-kanban skill)`)})
+		reply(w, nil, httpError{http.StatusNotFound, errors.New(`mail: there is GET "$PSPS_MAIL_URL/agents" and POST "$PSPS_MAIL_URL/send?to=AGENT" (the psps-mail skill), "$PSPS_CRON_URL" (the psps-cron skill), "$PSPS_TODO_URL" (the psps-todo skill), "$PSPS_ASK_URL" (the psps-ask skill), "$PSPS_TEAM_URL" (the psps-team skill), "$PSPS_CONTROL_URL" (the psps-control skill), "$PSPS_JOB_URL" (the psps-job skill), and "$PSPS_KANBAN_URL" (the psps-kanban skill)`)})
 	})
 	return mux
 }

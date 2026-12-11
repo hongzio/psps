@@ -29,6 +29,7 @@ import (
 	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
 	"github.com/hongzio/psps/internal/proxy/teamproxy"
+	"github.com/hongzio/psps/internal/proxy/todoproxy"
 	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/store"
 	"github.com/hongzio/psps/internal/tunnel"
@@ -325,6 +326,8 @@ type isoWorkspace struct {
 	mail bool
 	// cron: its agents set crons, each at its own address (cronEnv).
 	cron bool
+	// todo: its agents put todos aside, each at its own address.
+	todo bool
 	// ask: its agents leave asks, each at its own address (askEnv).
 	ask bool
 	// team: its agents have a team address (teamEnv).
@@ -354,6 +357,9 @@ func (w isoWorkspace) signature() string {
 	}
 	if w.cron {
 		sig += "\ncron"
+	}
+	if w.todo {
+		sig += "\ntodo"
 	}
 	if w.ask {
 		sig += "\nask"
@@ -402,6 +408,7 @@ func (m *Manager) workspace(iso string) (isoWorkspace, error) {
 		}
 		w.mail = w.mail || svc.Name() == mailproxy.Name
 		w.cron = w.cron || svc.Name() == cronproxy.Name
+		w.todo = w.todo || svc.Name() == todoproxy.Name
 		w.ask = w.ask || svc.Name() == askproxy.Name
 		w.team = w.team || svc.Name() == teamproxy.Name
 		w.control = w.control || svc.Name() == controlproxy.Name

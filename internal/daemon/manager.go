@@ -182,6 +182,8 @@ type Manager struct {
 	// cronWake tells RunCrons one may be due sooner.
 	cronMu   sync.Mutex
 	cronWake chan struct{}
+	// todoMu keeps two todos an agent puts aside at once within its cap.
+	todoMu sync.Mutex
 	// teamMu keeps the decisions about one lead's run from crossing
 	// another's; teamsDue are the teams RunTeams looks at next, teamWake
 	// tells it there are some. evaluating are the teams whose eval runs,

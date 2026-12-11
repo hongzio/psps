@@ -234,6 +234,7 @@ var added = []struct{ table, column, def string }{
 	{"team_eval_runs", "elapsed_s", "INTEGER NOT NULL DEFAULT 0"},
 	{"kanban_cards", "num", "INTEGER NOT NULL DEFAULT 0"},
 	{"outbox", "images", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "self", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 func hasColumn(db interface {
