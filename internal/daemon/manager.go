@@ -1298,7 +1298,7 @@ func (m *Manager) createAgentWatched(ctx context.Context, req api.CreateAgent, o
 	if err := m.setTeam(a, req.Team); err != nil {
 		m.log.Printf("agent %s: team %q: %v", a.ID, req.Team, err)
 	}
-	if err := m.placeNew(a); err != nil {
+	if err := m.placeMade(a); err != nil {
 		m.log.Printf("agent %s: its place in the sidebar: %v", a.ID, err)
 	}
 	r, err := m.ensureRuntime(a)

@@ -139,8 +139,58 @@ func (m *Manager) placeNew(a store.Agent) error {
 	if team, err := m.store.LineTeam(cmp.Or(a.Line, a.ID)); err != nil || team != "" {
 		return err
 	}
-	_, err := m.placeIn(a, func(b agentView) bool { return b.IsolationID == a.IsolationID })
+	_, err := m.placeIn(a, func(b agentView) bool { return b.IsolationID == a.IsolationID }, afterLast)
 	return err
+}
+
+// placeMade puts a new agent another agent made, through the control
+// service or as its team's lead, right under its maker in the sidebar,
+// after the lines right under the maker of the agents it made before, and
+// of theirs: so the maker's agents are in the order it made them, each
+// above the ones it made, in whichever isolation each is. With its maker
+// not in its list (archived, in a team it is not in, or out of the team it
+// is in) it goes where a new agent does, as does one no agent made.
+func (m *Manager) placeMade(a store.Agent) error {
+	if a.MadeBy == "" && a.MadeVia == "" {
+		return m.placeNew(a)
+	}
+	all, err := m.store.Agents()
+	if err != nil {
+		return err
+	}
+	maker, made := madeUnder(all, a)
+	if maker != "" {
+		ok, err := m.placeIn(a, func(b agentView) bool { return made[cmp.Or(b.Line, b.ID)] }, afterRunOf(maker))
+		if ok || err != nil {
+			return err
+		}
+	}
+	return m.placeNew(a)
+}
+
+// madeUnder is the line of the agent that made a, and the lines of it and
+// of every agent made under it: by it, by those, and so on. A lead names
+// its line; an agent made through the control service, its maker's ID.
+func madeUnder(all []store.Agent, a store.Agent) (string, map[string]bool) {
+	lineOf := make(map[string]string, len(all))
+	for _, b := range all {
+		lineOf[b.ID] = cmp.Or(b.Line, b.ID)
+	}
+	makerOf := func(b store.Agent) string { return cmp.Or(b.MadeBy, lineOf[b.MadeVia]) }
+	maker := makerOf(a)
+	if maker == "" {
+		return "", nil
+	}
+	made := map[string]bool{maker: true}
+	for grew := true; grew; {
+		grew = false
+		for _, b := range all {
+			if l := cmp.Or(b.Line, b.ID); !made[l] && made[makerOf(b)] {
+				made[l], grew = true, true
+			}
+		}
+	}
+	return maker, made
 }
 
 // placeFork puts a fork's line right under the line of the agent it forks,
@@ -149,7 +199,7 @@ func (m *Manager) placeNew(a store.Agent) error {
 func (m *Manager) placeFork(a store.Agent, from store.Agent) error {
 	of := cmp.Or(from.Line, from.ID)
 	if from.ArchivedAt == nil {
-		ok, err := m.placeIn(a, func(b agentView) bool { return cmp.Or(b.Line, b.ID) == of })
+		ok, err := m.placeIn(a, func(b agentView) bool { return cmp.Or(b.Line, b.ID) == of }, afterLast)
 		if ok || err != nil {
 			return err
 		}
@@ -157,9 +207,9 @@ func (m *Manager) placeFork(a store.Agent, from store.Agent) error {
 	return m.placeNew(a)
 }
 
-// placeIn puts a's line right after the last line in its list, live or its
-// team's, of the agents under picks; whether there was one.
-func (m *Manager) placeIn(a store.Agent, under func(agentView) bool) (bool, error) {
+// placeIn puts a's line in its list, live or its team's, right after the
+// row pick picks of the rows of agents under picks; whether there was one.
+func (m *Manager) placeIn(a store.Agent, under func(agentView) bool, pick pick) (bool, error) {
 	line := cmp.Or(a.Line, a.ID)
 	all, err := m.store.Agents()
 	if err != nil {
@@ -188,23 +238,53 @@ func (m *Manager) placeIn(a store.Agent, under func(agentView) bool) (bool, erro
 	if inTeam {
 		list = store.TeamLine(team)
 	}
-	next, ok := placedAfter(lists[list], as, teams, line, inTeam, under)
+	next, ok := placedAfter(lists[list], as, teams, line, inTeam, under, pick)
 	if !ok {
 		return false, nil
 	}
 	return true, m.store.SetOrder(list, next)
 }
 
+// A pick is the row a line goes right after, of rows from the top, as
+// drawn: its index, or -1 for none. under says which rows are of an agent
+// the placing picks.
+type pick func(rows []string, under []bool) int
+
+// afterLast picks the last row under.
+func afterLast(_ []string, under []bool) int {
+	for i := len(under) - 1; i >= 0; i-- {
+		if under[i] {
+			return i
+		}
+	}
+	return -1
+}
+
+// afterRunOf picks row, or the last of the rows under right below it, with
+// none of the others between.
+func afterRunOf(row string) pick {
+	return func(rows []string, under []bool) int {
+		i := slices.Index(rows, row)
+		if i < 0 {
+			return -1
+		}
+		for i+1 < len(rows) && under[i+1] {
+			i++
+		}
+		return i
+	}
+}
+
 // placedAfter is the list placed (the live list, or with team the list of
-// line's team) with line right after the last row of as, in their order,
-// of an agent under picks: in the live list one in no team, in a team's
-// one of that team. A row it has not placed yet is drawn after the ones it
-// has, as the rows before it are; those are placed with it, so they stay
-// where they are drawn.
-func placedAfter(placed []string, as []agentView, teams map[string]string, line string, team bool, under func(agentView) bool) ([]string, bool) {
+// line's team) with line right after the row pick picks of as's rows, in
+// their order, those of an agent under picks marked: in the live list one
+// in no team, in a team's one of that team. A row it has not placed yet is
+// drawn after the ones it has, as the rows before it are; those are placed
+// with it, so they stay where they are drawn.
+func placedAfter(placed []string, as []agentView, teams map[string]string, line string, team bool, under func(agentView) bool, pick pick) ([]string, bool) {
 	var rows []string
+	var marked []bool
 	seen := map[string]bool{line: true}
-	last := -1
 	for _, a := range as {
 		if a.ArchivedAt != nil {
 			continue
@@ -218,17 +298,16 @@ func placedAfter(placed []string, as []agentView, teams map[string]string, line 
 		} else if inTeam {
 			row = store.TeamLine(t)
 		}
-		if row != line && (team || !inTeam) && under(a) {
-			last = max(last, slices.Index(rows, row))
-			if !seen[row] {
-				last = len(rows)
-			}
-		}
 		if !seen[row] {
 			seen[row] = true
 			rows = append(rows, row)
+			marked = append(marked, false)
+		}
+		if row != line && (team || !inTeam) && under(a) {
+			marked[slices.Index(rows, row)] = true
 		}
 	}
+	last := pick(rows, marked)
 	if last < 0 {
 		return nil, false
 	}

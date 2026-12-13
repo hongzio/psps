@@ -1269,7 +1269,8 @@ The `psps-team` skill says how to use it: `GET` the team, `POST
 $PSPS_TEAM_URL/agents` an agent of its own (`{"role", "kind", "prompt",
 "model", "effort", "workdir", "turn_minutes"}`), and per agent its last
 answer, `send`, `interrupt` and `archive`. An agent a lead makes is a psps
-agent like any: in the sidebar under its team, marked as the lead's, with the
+agent like any: in the sidebar in its team right under the lead, in the
+order the lead made them, marked as the lead's, with the
 lead's approvals and its own session, working in the lead's directory unless
 the lead names another. It makes no agents itself. A lead reaches the agents
 it made, and no other.
@@ -1504,7 +1505,10 @@ as that agent:
   `[psps control: from agent boss in isolation dev, ...]`, an agent it made
   starts on a prompt that says so, a cron it set says who set it (`psps agent
   cron` under SET BY), and the sidebar marks an agent made this way with an
-  arrow. Its Edit dialog cuts it loose (`PATCH /v1/agents/ID` with
+  arrow and puts it right under its maker, after the ones that maker made
+  before and theirs, in whichever isolation it is (one its maker cannot be
+  next to, in a team the maker is not in or out of the maker's team, goes
+  where a new agent does: after its isolation's last). Its Edit dialog cuts it loose (`PATCH /v1/agents/ID` with
   `cut_loose`): every session of it is its own from then on, with no arrow,
   and its maker no longer counts it; one a team's lead made goes the same
   way, its turns no longer the lead's news and no limit stopping them. The

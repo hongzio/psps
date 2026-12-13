@@ -201,7 +201,7 @@ func TestANewAgentGoesAfterTheLastOfItsIsolation(t *testing.T) {
 			[]agentView{agent("a", "y"), agent("t1", "x"), agent("new", "x")}, nil},
 	}
 	for _, c := range cases {
-		got, ok := placedAfter(c.live, c.as, teams, "new", false, func(a agentView) bool { return a.IsolationID == "x" })
+		got, ok := placedAfter(c.live, c.as, teams, "new", false, func(a agentView) bool { return a.IsolationID == "x" }, afterLast)
 		if ok != (c.want != nil) || !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v %v, want %v", c.name, got, ok, c.want)
 		}
@@ -235,6 +235,125 @@ func TestAForkIsRightUnderTheAgentItForks(t *testing.T) {
 	}
 	h, _ := m.Fork(ctx, "id2")
 	if got, want := liveIDs(m), []string{a.ID, f.ID, g.ID, c.ID, h.ID}; !slices.Equal(got, want) {
+		t.Fatalf("live %v, want %v", got, want)
+	}
+}
+
+// An agent another made goes right under its maker, after the rows right
+// under it of the agents it made before, and theirs; with its maker not in
+// its list, nowhere.
+func TestAMadeAgentGoesUnderItsMaker(t *testing.T) {
+	agent := func(id string, archived bool) agentView {
+		var a agentView
+		a.ID, a.Line = id, id
+		if archived {
+			now := time.Now()
+			a.ArchivedAt = &now
+		}
+		return a
+	}
+	made := map[string]bool{"p": true, "c1": true, "g": true, "new": true}
+	under := func(a agentView) bool { return made[a.ID] }
+	cases := []struct {
+		name  string
+		live  []string
+		as    []agentView
+		teams map[string]string
+		want  []string
+	}{
+		{"after its run", []string{"p", "c1", "divider:1", "g", "x", "c2"},
+			[]agentView{agent("p", false), agent("c1", false), agent("g", false), agent("x", false), agent("c2", false), agent("new", false)},
+			nil, []string{"p", "c1", "divider:1", "g", "new", "x", "c2"}},
+		{"one moved away", []string{"p", "x", "c1"},
+			[]agentView{agent("p", false), agent("x", false), agent("c1", false), agent("new", false)},
+			nil, []string{"p", "new", "x", "c1"}},
+		{"not placed yet", []string{"x"},
+			[]agentView{agent("x", false), agent("p", false), agent("c1", false), agent("new", false)},
+			nil, []string{"x", "p", "c1", "new"}},
+		{"its maker in a team", []string{"team:T", "c1"},
+			[]agentView{agent("p", false), agent("c1", false), agent("new", false)},
+			map[string]string{"p": "T"}, nil},
+		{"its maker archived", []string{"x", "c1"},
+			[]agentView{agent("p", true), agent("x", false), agent("c1", false), agent("new", false)},
+			nil, nil},
+	}
+	for _, c := range cases {
+		got, ok := placedAfter(c.live, c.as, c.teams, "new", false, under, afterRunOf("p"))
+		if ok != (c.want != nil) || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v %v, want %v", c.name, got, ok, c.want)
+		}
+	}
+}
+
+// What is made under a maker follows lines: an agent made by an earlier
+// session of it, as its lead's line names, and what those made, but not
+// one cut loose or another's.
+func TestMadeUnderFollowsTheMakersLine(t *testing.T) {
+	all := []store.Agent{{ID: "p", Line: "P"}, {ID: "p0", Line: "P"}, {ID: "c1", MadeVia: "p0"}, {ID: "g", MadeVia: "c1"},
+		{ID: "t1", MadeBy: "P"}, {ID: "x", MadeVia: "q"}, {ID: "q"}, {ID: "loose"}, {ID: "new", MadeVia: "p"}}
+	maker, made := madeUnder(all, all[len(all)-1])
+	var got []string
+	for l := range made {
+		got = append(got, l)
+	}
+	slices.Sort(got)
+	if maker != "P" || !slices.Equal(got, []string{"P", "c1", "g", "new", "t1"}) {
+		t.Fatalf("%q %q", maker, got)
+	}
+	if maker, made := madeUnder(all, store.Agent{ID: "solo"}); maker != "" || made != nil {
+		t.Fatalf("one no agent made: %q %v", maker, made)
+	}
+}
+
+// Through the control service an agent's agents go right under it, in
+// whichever isolation, in the order it made them, each above its own.
+func TestAnAgentsAgentsAreRightUnderIt(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	m, stop := e.daemon()
+	defer stop()
+	if _, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "far"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	agent := func(handle, iso string, by store.Agent) store.Agent {
+		t.Helper()
+		a, err := m.createAgent(ctx, api.CreateAgent{Isolation: iso, Kind: driver.Codex, Handle: handle}, store.Agent{MadeVia: by.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.waitFor(handle, func() bool { return status(m, a.ID) == event.StatusIdle })
+		return a
+	}
+	boss := agent("boss", "dev", store.Agent{})
+	mate := agent("mate", "dev", store.Agent{})
+	c1 := agent("c1", "dev", boss)
+	c2 := agent("c2", "far", boss)
+	g := agent("g", "dev", c1)
+	c3 := agent("c3", "dev", boss)
+	if got, want := liveIDs(m), []string{boss.ID, c1.ID, g.ID, c2.ID, c3.ID, mate.ID}; !slices.Equal(got, want) {
+		t.Fatalf("live %v, want %v", got, want)
+	}
+}
+
+// A lead's agents go right under it in its team, in the order it made them.
+func TestALeadsAgentsAreRightUnderItInItsTeam(t *testing.T) {
+	e := newTestEnv(t)
+	m, stop := e.daemon()
+	defer stop()
+	ctx := context.Background()
+	boss, _ := withTeams(t, e, m, api.PutLead{Budget: ptr(int64(1_000_000)), MaxLive: ptr(3)})
+	mate, err := m.CreateAgent(ctx, api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Handle: "mate", Team: "lab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := liveIDs(m), []string{boss.ID, mate.ID}; !slices.Equal(got, want) {
+		t.Fatalf("live %v, want %v", got, want)
+	}
+	a := makeAgent(t, m, boss.ID, api.TeamAgentNew{Role: "one", Kind: driver.Codex, Prompt: "hello"})
+	b := makeAgent(t, m, boss.ID, api.TeamAgentNew{Role: "two", Kind: driver.Codex, Prompt: "hello"})
+	ma, _ := m.storedAgent(a.ID)
+	mb, _ := m.storedAgent(b.ID)
+	if got, want := liveIDs(m), []string{boss.ID, ma.ID, mb.ID, mate.ID}; !slices.Equal(got, want) {
 		t.Fatalf("live %v, want %v", got, want)
 	}
 }
