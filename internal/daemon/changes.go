@@ -162,7 +162,13 @@ func (m *Manager) changeLooks(all bool) map[string]func() (any, error) {
 					return nil, err
 				}
 			}
-			return []any{m.Services(), envs, exposures}, nil
+			// The routes between isolations ride along: the web draws
+			// them with each isolation's services.
+			routes, err := m.Routes()
+			if err != nil {
+				return nil, err
+			}
+			return []any{m.Services(), envs, exposures, routes}, nil
 		},
 	}
 	if all {

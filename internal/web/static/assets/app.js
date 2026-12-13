@@ -1057,8 +1057,12 @@ async function refreshServices() {
 
 async function refreshExposures() {
   const out = {}
-  await Promise.all(S.isolations.map(async (i) => { out[i.name] = await api('GET', `/v1/isolations/${encodeURIComponent(i.name)}/services`) }))
+  const [, routes] = await Promise.all([
+    Promise.all(S.isolations.map(async (i) => { out[i.name] = await api('GET', `/v1/isolations/${encodeURIComponent(i.name)}/services`) })),
+    api('GET', '/v1/transfer-routes'),
+  ])
   S.exposures = out
+  S.routes = routes || []
   if (!S.services.length) {
     const [services, envs] = await Promise.all([api('GET', '/v1/services'), api('GET', '/v1/envs')])
     S.services = services || []
@@ -1195,7 +1199,7 @@ function go(hash) {
 }
 
 const NEW = '+new'
-const ISO_TABS = ['overview', 'services', 'logins', 'environment', 'settings']
+const ISO_TABS = ['overview', 'services', 'transfers', 'logins', 'environment', 'settings']
 const isoHash = (name, tab) => '#/isolations/' + enc(name) + (tab && tab !== 'overview' ? '/' + tab : '')
 const svcHash = (name) => '#/services/' + enc(name)
 const setupHash = (kind, name) => '#/setup/' + kind + (name ? '/' + enc(name) : '')
@@ -4948,7 +4952,7 @@ const isoState = (i) => cap(i.health || i.state)
 const fenceOK = (i) => i.fence_state === 'verified' || i.fence_state === 'off'
 const fenceText = (i) => i.fence_state === 'verified' ? 'fence verified' : i.fence_state === 'off' ? 'fence off' : 'fence ' + i.fence_state
 const isoAgents = (i) => S.agents.filter((a) => !a.archived_at && a.isolation === i.name)
-const isoTabNames = { overview: 'Overview', services: 'Services', logins: 'Logins', environment: 'Environment', settings: 'Settings' }
+const isoTabNames = { overview: 'Overview', services: 'Services', transfers: 'Transfers', logins: 'Logins', environment: 'Environment', settings: 'Settings' }
 
 // shownIso is the isolation the detail shows: the address's, or the first.
 function shownIso() {
@@ -5013,7 +5017,7 @@ function isoDetail(i) {
       return a
     })),
     h('div', { class: 'tab-body', role: 'tabpanel' },
-      { overview: isoOverview, services: isoServices, logins: isoLogins, environment: isoEnvironment, settings: isoSettings }[tab](i)),
+      { overview: isoOverview, services: isoServices, transfers: isoTransfers, logins: isoLogins, environment: isoEnvironment, settings: isoSettings }[tab](i)),
   ]
 }
 
@@ -5143,6 +5147,78 @@ async function turnOff(i, s) {
     await api('DELETE', `/v1/isolations/${enc(i.name)}/services/${enc(s.name)}`)
     S.openForm = null
     toast(`${s.name} is off for ${i.name}`)
+    await refreshIsolations()
+    renderIsolations()
+  })
+}
+
+// isoTransfers is the routes files may be moved along to and from an
+// isolation: an agent asks for each file, and the operator approves it.
+function isoTransfers(i) {
+  const routes = S.routes
+  if (!routes) return h('p', { class: 'note' }, 'Loading…')
+  const out = routes.filter((r) => r.from === i.name)
+  const inn = routes.filter((r) => r.to === i.name)
+  const asks = (S.exposures[i.name] || []).some((x) => x.service === 'ask' && x.enabled)
+  const key = `route:${i.name}`
+  const row = (r, other, arrow) => h('div', { class: 'list-row' },
+    h('span', { class: 'list-main' }, h('strong', null, `${arrow} ${other}`),
+      r.created_at ? h('span', { class: 'list-sub' }, 'allowed ' + msgAge(r.created_at)) : null),
+    h('button', { class: 'btn ghost', onclick: () => denyRoute(r) }, 'Deny'))
+  const list = (rs, other, arrow) => rs.length
+    ? h('div', { class: 'list' }, rs.map((r) => row(r, r[other], arrow)))
+    : h('p', { class: 'note' }, 'None.')
+  return [
+    h('p', { class: 'note' }, 'Isolations share nothing: an agent asks for a file to be moved along a route allowed here, one direction each, and you approve each file. It lands in the other isolation’s /home/agent/inbox.'),
+    asks ? null : h('p', { class: 'callout warn' }, 'Agents here ask with the ask service, which is off: turn it on in ',
+      navLink(isoHash(i.name, 'services'), null, 'Services'), '.'),
+    block(`Sends to · ${out.length}`, list(out, 'to', '→')),
+    block(`Receives from · ${inn.length}`, list(inn, 'from', '←')),
+    S.openForm === key ? routeForm(i, routes) : h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => openForm(key) }, '+ Allow route')),
+  ]
+}
+
+function routeForm(i, routes) {
+  const others = S.isolations.filter((o) => o.name !== i.name).map((o) => o.name)
+  if (!others.length) return h('div', { class: 'subform' }, h('p', { class: 'note' }, 'There is no other isolation to route to.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
+  const dir = dropdown([{ value: 'to', label: `From ${i.name} to…` }, { value: 'from', label: `To ${i.name} from…` }], { value: 'to', label: 'Direction' })
+  const other = dropdown([], { label: 'Isolation' })
+  const allowed = (d, n) => routes.some((r) => d === 'to' ? r.from === i.name && r.to === n : r.from === n && r.to === i.name)
+  const allow = h('button', { class: 'btn primary' }, 'Allow')
+  const refill = () => {
+    const left = others.filter((n) => !allowed(dir.value, n))
+    other.setOptions(left)
+    allow.disabled = !left.length
+  }
+  dir.addEventListener('change', refill)
+  refill()
+  allow.addEventListener('click', async () => {
+    const r = dir.value === 'to' ? { from: i.name, to: other.value } : { from: other.value, to: i.name }
+    await guarded(async () => {
+      await api('POST', '/v1/transfer-routes', r)
+      toast(`Agents may ask for files to go from ${r.from} to ${r.to}`)
+      S.openForm = null
+      await refreshIsolations()
+      renderIsolations()
+    })
+  })
+  return h('div', { class: 'subform' },
+    h('div', { class: 'row' },
+      h('div', { class: 'field' }, h('label', null, 'Direction'), dir),
+      h('div', { class: 'field' }, h('label', null, 'Isolation'), other, h('span', { class: 'hint' }, 'Only that way: the other needs a route of its own.'))),
+    h('div', { class: 'actions' }, allow, h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
+}
+
+async function denyRoute(r) {
+  if (!await ask({
+    title: `Stop transfers from ${r.from} to ${r.to}?`,
+    body: 'Agents can no longer ask for files to go that way; those already asked for wait until it is allowed again, or you decline them.',
+    ok: 'Deny', danger: true,
+  })) return
+  await guarded(async () => {
+    await api('DELETE', `/v1/transfer-routes?from=${enc(r.from)}&to=${enc(r.to)}`)
+    toast(`Transfers from ${r.from} to ${r.to} are no longer allowed`)
     await refreshIsolations()
     renderIsolations()
   })
