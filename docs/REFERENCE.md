@@ -1182,9 +1182,9 @@ gives another. psps does not look inside: what the file is, and why the
 other side needs it, is the ask's body to say. The answer tells the agent
 where it landed; the agents of the other isolation are not told, so the one
 that asked tells them. Removing an isolation removes its routes. In the
-web, an isolation's **Transfers** tab lists the routes it sends along and
-receives along, each with **Deny**, and **+ Allow route** adds one, either
-way; a transfer shows the file, where it goes, its size and sha256, and
+web, an isolation's ask service (its Services tab) lists the routes it
+sends along and receives along, each with **Deny**, and **+ Allow route**
+adds one, either way; a transfer shows the file, where it goes, its size and sha256, and
 **Approve & copy** or **Decline**.
 
 In the web, the sidebar counts each agent's asks waiting on you on its

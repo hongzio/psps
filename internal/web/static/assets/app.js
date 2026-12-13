@@ -1199,7 +1199,7 @@ function go(hash) {
 }
 
 const NEW = '+new'
-const ISO_TABS = ['overview', 'services', 'transfers', 'logins', 'environment', 'settings']
+const ISO_TABS = ['overview', 'services', 'logins', 'environment', 'settings']
 const isoHash = (name, tab) => '#/isolations/' + enc(name) + (tab && tab !== 'overview' ? '/' + tab : '')
 const svcHash = (name) => '#/services/' + enc(name)
 const setupHash = (kind, name) => '#/setup/' + kind + (name ? '/' + enc(name) : '')
@@ -4952,7 +4952,7 @@ const isoState = (i) => cap(i.health || i.state)
 const fenceOK = (i) => i.fence_state === 'verified' || i.fence_state === 'off'
 const fenceText = (i) => i.fence_state === 'verified' ? 'fence verified' : i.fence_state === 'off' ? 'fence off' : 'fence ' + i.fence_state
 const isoAgents = (i) => S.agents.filter((a) => !a.archived_at && a.isolation === i.name)
-const isoTabNames = { overview: 'Overview', services: 'Services', transfers: 'Transfers', logins: 'Logins', environment: 'Environment', settings: 'Settings' }
+const isoTabNames = { overview: 'Overview', services: 'Services', logins: 'Logins', environment: 'Environment', settings: 'Settings' }
 
 // shownIso is the isolation the detail shows: the address's, or the first.
 function shownIso() {
@@ -5017,7 +5017,7 @@ function isoDetail(i) {
       return a
     })),
     h('div', { class: 'tab-body', role: 'tabpanel' },
-      { overview: isoOverview, services: isoServices, transfers: isoTransfers, logins: isoLogins, environment: isoEnvironment, settings: isoSettings }[tab](i)),
+      { overview: isoOverview, services: isoServices, logins: isoLogins, environment: isoEnvironment, settings: isoSettings }[tab](i)),
   ]
 }
 
@@ -5075,7 +5075,9 @@ function isoServices(i) {
 // serves there, which opens the form that changes it.
 function serviceToggle(i, s, x) {
   const key = `expose:${i.name}:${s.name}`
-  const open = S.openForm === key
+  // ask's routes have a form of their own, inside ask's.
+  const routeKey = key + ':route'
+  const open = S.openForm === key || (s.name === 'ask' && S.openForm === routeKey)
   return h('div', { class: 'svc-toggle' + (x.enabled ? ' on' : '') },
     h('div', { class: 'toggle-line' },
       h('button', {
@@ -5084,11 +5086,20 @@ function serviceToggle(i, s, x) {
       }),
       h('button', { class: 'toggle-main', 'aria-expanded': String(open), onclick: () => open ? closeForm() : openForm(key) },
         h('span', { class: 'toggle-name' }, s.name),
-        h('span', { class: 'toggle-sum' }, exposureText(s, x))),
+        h('span', { class: 'toggle-sum' }, s.name === 'ask' ? [exposureText(s, x), routesText(i)].filter(Boolean).join(' · ') : exposureText(s, x))),
       x.enabled && s.forwards && x.forwards?.length ? h('span', { class: 'toggle-links' }, forwardLinks(x.forwards)) : null,
       x.missing?.length ? h('span', { class: 'chip error' }, 'missing ' + x.missing.join(',')) : null,
       (x.forwards || []).filter((f) => f.error).map((f) => h('span', { class: 'chip error', title: f.error }, `${f.env} not listening`))),
+    open && s.name === 'ask' ? transferRoutes(i, routeKey) : null,
     open ? exposeForm(i, s, x) : null)
+}
+
+// routesText is an isolation's transfer routes, in short.
+function routesText(i) {
+  const rs = S.routes || []
+  const out = rs.filter((r) => r.from === i.name).map((r) => '→ ' + r.to)
+  const inn = rs.filter((r) => r.to === i.name).map((r) => '← ' + r.from)
+  return [...out, ...inn].join(', ')
 }
 
 // exposureText is what a service serves in an isolation, or, off, what
@@ -5152,36 +5163,34 @@ async function turnOff(i, s) {
   })
 }
 
-// isoTransfers is the routes files may be moved along to and from an
-// isolation: an agent asks for each file, and the operator approves it.
-function isoTransfers(i) {
+// transferRoutes is the routes files may be moved along to and from an
+// isolation, under its ask service: an agent asks for each file (an ask of
+// kind transfer), and the operator approves it. formKey opens the form
+// that allows one.
+function transferRoutes(i, formKey) {
   const routes = S.routes
-  if (!routes) return h('p', { class: 'note' }, 'Loading…')
+  if (!routes) return null
   const out = routes.filter((r) => r.from === i.name)
   const inn = routes.filter((r) => r.to === i.name)
-  const asks = (S.exposures[i.name] || []).some((x) => x.service === 'ask' && x.enabled)
-  const key = `route:${i.name}`
   const row = (r, other, arrow) => h('div', { class: 'list-row' },
     h('span', { class: 'list-main' }, h('strong', null, `${arrow} ${other}`),
       r.created_at ? h('span', { class: 'list-sub' }, 'allowed ' + msgAge(r.created_at)) : null),
     h('button', { class: 'btn ghost', onclick: () => denyRoute(r) }, 'Deny'))
-  const list = (rs, other, arrow) => rs.length
-    ? h('div', { class: 'list' }, rs.map((r) => row(r, r[other], arrow)))
-    : h('p', { class: 'note' }, 'None.')
-  return [
-    h('p', { class: 'note' }, 'Isolations share nothing: an agent asks for a file to be moved along a route allowed here, one direction each, and you approve each file. It lands in the other isolation’s /home/agent/inbox.'),
-    asks ? null : h('p', { class: 'callout warn' }, 'Agents here ask with the ask service, which is off: turn it on in ',
-      navLink(isoHash(i.name, 'services'), null, 'Services'), '.'),
-    block(`Sends to · ${out.length}`, list(out, 'to', '→')),
-    block(`Receives from · ${inn.length}`, list(inn, 'from', '←')),
-    S.openForm === key ? routeForm(i, routes) : h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => openForm(key) }, '+ Allow route')),
-  ]
+  const list = (title, rs, other, arrow) => h('div', { class: 'field' }, h('label', null, title),
+    rs.length ? h('div', { class: 'list' }, rs.map((r) => row(r, r[other], arrow))) : h('span', { class: 'hint' }, 'none'))
+  return h('div', { class: 'subform' },
+    h('div', { class: 'field' }, h('label', null, 'Transfers'),
+      h('span', { class: 'hint' }, 'An agent may ask for a file to be moved along a route allowed here, one direction each; you approve each file, and it lands in the other isolation’s /home/agent/inbox.')),
+    list('Sends to', out, 'to', '→'),
+    list('Receives from', inn, 'from', '←'),
+    S.openForm === formKey ? routeForm(i, routes) : h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => openForm(formKey) }, '+ Allow route')))
 }
 
 function routeForm(i, routes) {
   const others = S.isolations.filter((o) => o.name !== i.name).map((o) => o.name)
-  if (!others.length) return h('div', { class: 'subform' }, h('p', { class: 'note' }, 'There is no other isolation to route to.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
+  const back = () => openForm(`expose:${i.name}:ask`)
+  if (!others.length) return h('div', { class: 'field' }, h('span', { class: 'hint' }, 'There is no other isolation to route to.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: back }, 'Cancel')))
   const dir = dropdown([{ value: 'to', label: `From ${i.name} to…` }, { value: 'from', label: `To ${i.name} from…` }], { value: 'to', label: 'Direction' })
   const other = dropdown([], { label: 'Isolation' })
   const allowed = (d, n) => routes.some((r) => d === 'to' ? r.from === i.name && r.to === n : r.from === n && r.to === i.name)
@@ -5198,16 +5207,16 @@ function routeForm(i, routes) {
     await guarded(async () => {
       await api('POST', '/v1/transfer-routes', r)
       toast(`Agents may ask for files to go from ${r.from} to ${r.to}`)
-      S.openForm = null
+      S.openForm = `expose:${i.name}:ask`
       await refreshIsolations()
       renderIsolations()
     })
   })
-  return h('div', { class: 'subform' },
+  return h('div', null,
     h('div', { class: 'row' },
       h('div', { class: 'field' }, h('label', null, 'Direction'), dir),
       h('div', { class: 'field' }, h('label', null, 'Isolation'), other, h('span', { class: 'hint' }, 'Only that way: the other needs a route of its own.'))),
-    h('div', { class: 'actions' }, allow, h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
+    h('div', { class: 'actions' }, allow, h('button', { class: 'btn', onclick: back }, 'Cancel')))
 }
 
 async function denyRoute(r) {
