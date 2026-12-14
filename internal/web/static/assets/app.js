@@ -273,6 +273,37 @@ function scheduleSpec(p) {
   return p.expr.trim()
 }
 const pad2 = (n) => String(n).padStart(2, '0')
+// parseClock reads a time of day as typed: 9, 9:30, 930, 0930 or 21.30;
+// {hour, minute}, or null when it is none.
+function parseClock(s) {
+  const m = /^(\d{1,2})(?:[:.]?(\d{2}))?$/.exec(s.trim())
+  if (!m) return null
+  const hour = Number(m[1]), minute = Number(m[2] || 0)
+  return hour < 24 && minute < 60 ? { hour, minute } : null
+}
+// clockInput is the page's own time field: typed as parseClock reads it
+// and written back as 09:30 when it is left. The arrows step the hour
+// with the caret in it, else the minute, as the browser's own did.
+function clockInput(hour, minute, label) {
+  const input = h('input', { class: 'dialog-input clock', value: `${pad2(hour)}:${pad2(minute)}`, inputmode: 'numeric', autocomplete: 'off', placeholder: 'HH:MM', 'aria-label': label })
+  const tidy = (t) => { input.value = `${pad2(t.hour)}:${pad2(t.minute)}` }
+  input.addEventListener('blur', () => { const t = parseClock(input.value); if (t) tidy(t) })
+  input.addEventListener('keydown', (e) => {
+    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+    const t = parseClock(input.value)
+    if (!t) return
+    e.preventDefault()
+    const d = e.key === 'ArrowUp' ? 1 : -1
+    const at = input.selectionStart ?? 0
+    const onHour = input.value.includes(':') ? at <= input.value.indexOf(':') : at <= input.value.length - 2
+    if (onHour) t.hour = (t.hour + d + 24) % 24
+    else t.minute = (t.minute + d + 60) % 60
+    tidy(t)
+    const c = onHour ? Math.min(at, 2) : Math.max(at, 3)
+    input.setSelectionRange(c, c)
+  })
+  return input
+}
 const NAMED_SCHEDULES = {
   '@hourly': 'Every hour, on the hour', '@daily': 'Every day at 00:00', '@midnight': 'Every day at 00:00',
   '@weekly': 'Sundays at 00:00', '@monthly': 'The 1st of every month at 00:00', '@yearly': 'January 1 at 00:00', '@annually': 'January 1 at 00:00',
@@ -431,31 +462,9 @@ function dropdown(options, { value, label, disabled } = {}) {
     if (el.offsetTop < list.scrollTop) list.scrollTop = el.offsetTop
     else if (el.offsetTop + el.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight
   }
-  // place puts the list under the button, or over it when there is more
-  // room there, inside the viewport.
   const place = () => {
     if (!btn.isConnected || btn.disabled || !btn.getClientRects().length) return close()
-    const r = btn.getBoundingClientRect()
-    const vw = document.documentElement.clientWidth
-    const gap = 4
-    const edge = 8
-    const below = innerHeight - r.bottom - gap - edge
-    const above = r.top - gap - edge
-    list.style.minWidth = r.width + 'px'
-    // The side goes by the list's whole height, borders and all, before it
-    // is clipped: a clipped list grows a scrollbar, which can wrap a long
-    // option, and measured that way it would change sides every frame.
-    // Unclipped for that moment, the list has nothing to scroll and its
-    // position goes back to the top, so it is kept and put back: this runs
-    // every frame, and a list scrolled would not stay so.
-    const scrolled = list.scrollTop
-    list.style.maxHeight = ''
-    const up = Math.min(list.getBoundingClientRect().height, 320) > below && above > below
-    list.style.maxHeight = Math.max(80, Math.min(320, up ? above : below)) + 'px'
-    list.scrollTop = scrolled
-    list.style.left = Math.max(edge, Math.min(r.left, vw - list.offsetWidth - edge)) + 'px'
-    list.style.top = up ? '' : r.bottom + gap + 'px'
-    list.style.bottom = up ? innerHeight - r.top + gap + 'px' : ''
+    placeFloating(btn, list)
   }
   const track = () => { place(); if (list) frame = requestAnimationFrame(track) }
   const outside = (e) => { if (!btn.contains(e.target) && !list?.contains(e.target)) close() }
@@ -555,6 +564,34 @@ function dropdown(options, { value, label, disabled } = {}) {
   return btn
 }
 dropdown.n = 0
+
+// placeFloating puts list, a fixed box drawn on the body or a dialog,
+// under anchor, or over it when there is more room there, inside the
+// viewport and at least as wide as anchor. Run every frame while the list
+// is open, it follows the anchor as the page scrolls.
+function placeFloating(anchor, list) {
+  const r = anchor.getBoundingClientRect()
+  const vw = document.documentElement.clientWidth
+  const gap = 4
+  const edge = 8
+  const below = innerHeight - r.bottom - gap - edge
+  const above = r.top - gap - edge
+  list.style.minWidth = r.width + 'px'
+  // The side goes by the list's whole height, borders and all, before it
+  // is clipped: a clipped list grows a scrollbar, which can wrap a long
+  // option, and measured that way it would change sides every frame.
+  // Unclipped for that moment, the list has nothing to scroll and its
+  // position goes back to the top, so it is kept and put back: this runs
+  // every frame, and a list scrolled would not stay so.
+  const scrolled = list.scrollTop
+  list.style.maxHeight = ''
+  const up = Math.min(list.getBoundingClientRect().height, 320) > below && above > below
+  list.style.maxHeight = Math.max(80, Math.min(320, up ? above : below)) + 'px'
+  list.scrollTop = scrolled
+  list.style.left = Math.max(edge, Math.min(r.left, vw - list.offsetWidth - edge)) + 'px'
+  list.style.top = up ? '' : r.bottom + gap + 'px'
+  list.style.bottom = up ? innerHeight - r.top + gap + 'px' : ''
+}
 
 // ---- Conversation: events folded into what a person reads (mirrors the TUI)
 
@@ -2548,13 +2585,102 @@ function budgetText(n) {
 }
 
 // teamInput is a text field for a team's name that offers the teams
-// there are; a name no team has makes one.
+// there are, in a list drawn as a dropdown's; a name no team has makes
+// one. The list shows what has what is typed in it, or every team when
+// that is one's whole name. Nothing in it is taken until the arrows reach
+// it, so Enter on a name typed still goes to the form; Enter or Tab on one
+// reached takes it, Esc shuts the list.
 function teamInput(value) {
   const id = 'teams-' + ++teamInput.n
-  return [
-    h('input', { class: 'dialog-input', value: value || '', list: id, autocomplete: 'off', placeholder: 'none' }),
-    h('datalist', { id }, (S.order?.teams || []).map((t) => h('option', { value: t.name }))),
-  ]
+  const input = h('input', {
+    class: 'dialog-input', value: value || '', autocomplete: 'off', placeholder: 'none',
+    role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id,
+  })
+  let list = null
+  let items = []
+  let active = -1
+  let frame = 0
+  const highlight = (i) => {
+    active = i
+    for (const [j, el] of [...list.children].entries()) el.classList.toggle('active', j === active)
+    const el = list.children[active]
+    if (!el) return input.removeAttribute('aria-activedescendant')
+    input.setAttribute('aria-activedescendant', el.id)
+    el.scrollIntoView({ block: 'nearest' })
+  }
+  const close = () => {
+    if (!list) return
+    cancelAnimationFrame(frame)
+    list.remove()
+    list = null
+    active = -1
+    input.setAttribute('aria-expanded', 'false')
+    input.removeAttribute('aria-activedescendant')
+  }
+  const track = () => {
+    if (!input.isConnected || !input.getClientRects().length) return close()
+    placeFloating(input, list)
+    frame = requestAnimationFrame(track)
+  }
+  const show = () => {
+    const all = (S.order?.teams || []).map((t) => t.name)
+    const t = input.value.trim().toLowerCase()
+    items = !t || all.some((n) => n.toLowerCase() === t) ? all : all.filter((n) => n.toLowerCase().includes(t))
+    if (!items.length || document.activeElement !== input) return close()
+    if (!list) {
+      list = h('div', { class: 'dropdown-list', role: 'listbox', id, 'aria-label': 'Teams' })
+      // The focus stays in the field; a click on a team takes it.
+      list.addEventListener('mousedown', (e) => e.preventDefault())
+      list.addEventListener('click', (e) => {
+        const o = e.target.closest('[role=option]')
+        if (o) take([...list.children].indexOf(o))
+      })
+      list.addEventListener('pointermove', (e) => {
+        const o = e.target.closest('[role=option]')
+        if (o) highlight([...list.children].indexOf(o))
+      })
+      ;(input.closest('dialog') || document.body).append(list)
+      input.setAttribute('aria-expanded', 'true')
+      frame = requestAnimationFrame(track)
+    }
+    const cur = input.value.trim()
+    list.replaceChildren(...items.map((n, i) =>
+      h('div', { role: 'option', id: `${id}-${i}`, class: 'dropdown-option', 'aria-selected': String(n === cur) }, n)))
+    active = -1
+    input.removeAttribute('aria-activedescendant')
+    placeFloating(input, list)
+  }
+  const take = (i) => {
+    if (!items[i]) return
+    input.value = items[i]
+    input.setSelectionRange(input.value.length, input.value.length)
+    close()
+  }
+  input.addEventListener('focus', show)
+  input.addEventListener('input', show)
+  input.addEventListener('blur', close)
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return
+    if (!list) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); show(); if (list) highlight(0) }
+      return
+    }
+    const n = items.length
+    switch (e.key) {
+      case 'ArrowDown': highlight((active + 1) % n); break
+      case 'ArrowUp': highlight(active <= 0 ? n - 1 : active - 1); break
+      case 'Enter': case 'Tab':
+        if (active < 0 || e.shiftKey) return close()
+        take(active)
+        // Taken, not sent: a dialog's own Enter would send it too.
+        e.stopImmediatePropagation()
+        break
+      case 'Escape': close(); e.stopPropagation(); break
+      default: return
+    }
+    e.preventDefault()
+  })
+  return input
 }
 teamInput.n = 0
 
@@ -2886,7 +3012,7 @@ async function openMail(a) {
 async function editAgent(a) {
   const name = h('input', { class: 'dialog-input', value: a.name, autocomplete: 'off', placeholder: 'from its first message' })
   const id = h('input', { class: 'dialog-input', value: a.handle || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: a.id })
-  const [team, teams] = teamInput(a.team)
+  const team = teamInput(a.team)
   // An agent another made, a team's lead or one through the control
   // service, can be cut loose from it: its own, with no arrow.
   const makerRef = a.made_by || a.made_via
@@ -2905,7 +3031,7 @@ async function editAgent(a) {
     title: 'Name, ID and team',
     body: `Only what it is called changes; a running turn carries on. Its ID is unique among all agents; left empty, it goes by ${a.id}, the one psps gave it. A team groups agents in the sidebar; a name no team has makes one.`,
     fields: [h('label', { class: 'dialog-field' }, 'Name', name), h('label', { class: 'dialog-field' }, 'ID', id),
-      h('label', { class: 'dialog-field' }, 'Team', team, teams), madeBy].filter(Boolean),
+      h('label', { class: 'dialog-field' }, 'Team', team), madeBy].filter(Boolean),
     ok: 'Save',
     onOk: async () => {
       const body = {}
@@ -3088,7 +3214,7 @@ function cronForm(a, c, zone, saved, cancel) {
   const drawUnits = () => units.replaceChildren(...[['m', 'minutes'], ['h', 'hours']].map(([u, l]) =>
     h('button', { type: 'button', class: u === unit ? 'on' : '', onclick: () => { unit = u; drawUnits() } }, l)))
   drawUnits()
-  const time = h('input', { type: 'time', class: 'dialog-input', value: p.kind === 'at' ? `${pad2(p.hour)}:${pad2(p.minute)}` : '09:00', 'aria-label': 'Time' })
+  const time = clockInput(p.kind === 'at' ? p.hour : 9, p.kind === 'at' ? p.minute : 0, 'Time')
   const days = new Set(p.kind === 'at' ? p.days : [1, 2, 3, 4, 5])
   const dayRow = h('div', { class: 'segmented days', role: 'group', 'aria-label': 'Days' })
   const drawDays = () => dayRow.replaceChildren(...DAYS.map(([d, l]) => h('button', {
@@ -3143,10 +3269,10 @@ function cronForm(a, c, zone, saved, cancel) {
       if (!Number.isInteger(k) || k < 1) return fail('Every how many? A whole number, from 1.')
       spec = scheduleSpec({ kind, n: k, unit })
     } else if (kind === 'at') {
-      const [hh, mm] = time.value.split(':').map(Number)
-      if (!time.value || Number.isNaN(hh) || Number.isNaN(mm)) return fail('At what time?')
+      const t = parseClock(time.value)
+      if (!t) return fail('At what time? Hours and minutes, like 9:30 or 21:00.')
       if (!days.size) return fail('Pick a day, at least one.')
-      spec = scheduleSpec({ kind, hour: hh, minute: mm, days: [...days] })
+      spec = scheduleSpec({ kind, hour: t.hour, minute: t.minute, days: [...days] })
     } else {
       spec = expr.value.trim()
       if (!spec) return fail('Write the cron expression.')
@@ -3527,7 +3653,7 @@ function entryView(en, a, frozen) {
         class: 'rewound', open: S.openRewound.has(key),
         ontoggle: (e) => { if (e.target.open) S.openRewound.add(key); else S.openRewound.delete(key) },
       },
-        h('summary', null, icon('archive-restore'), ` Edited · the earlier version (${n} message${n === 1 ? '' : 's'}) is gone from the agent's memory`),
+        h('summary', null, h('span', { class: 'caret' }, icon('chevron-right')), icon('archive-restore'), `Edited · the earlier version (${n} message${n === 1 ? '' : 's'}) is gone from the agent's memory`),
         h('div', { class: 'rewound-body' }, groupTools(en.entries).map((x) => entryView(x, a, true)).filter(Boolean)))
     }
     case 'assistant':
@@ -4819,7 +4945,7 @@ function newAgentView() {
   fillIsos()
   S.refillIsolations = fillIsos
   const handle = h('input', { id: 'new-handle', placeholder: 'optional; like brave-otter otherwise', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' })
-  const [team, teams] = teamInput('')
+  const team = teamInput('')
   team.className = ''
   team.placeholder = 'optional; in none otherwise'
   const workdir = h('input', { placeholder: 'optional; a new directory under ~/work otherwise', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' })
@@ -4884,7 +5010,7 @@ function newAgentView() {
       h('div', { class: 'field' }, h('label', null, 'Agent'), seg)),
     h('div', { class: 'field' }, h('label', null, 'ID'), handle,
       h('span', { class: 'hint' }, 'Lowercase letters, digits and dashes; unique among all agents, archived ones too. Left empty, it gets an adjective-noun no agent has.')),
-    h('div', { class: 'field' }, h('label', null, 'Team'), team, teams,
+    h('div', { class: 'field' }, h('label', null, 'Team'), team,
       h('span', { class: 'hint' }, 'The sidebar groups a team\'s agents, and they move within it. A name no team has makes one.')),
     h('div', { class: 'field' }, h('label', null, 'Working directory'), dirCompleter(workdir, () => iso.value),
       h('span', { class: 'hint' }, 'Where in the isolation it works, like ~/work/webapp; made if it is not there. ~ is the agent\'s home. Left empty, it gets a workspace of its own.')),
@@ -5363,9 +5489,10 @@ function newIsolationView() {
   const memory = h('input', { value: d.memory, disabled: busy })
   const swap = h('input', { value: d.swap, placeholder: 'none', autocomplete: 'off', disabled: busy })
   const fence = h('input', { type: 'checkbox', checked: d.fence, disabled: busy })
-  const runtime = h('select', { disabled: busy },
-    h('option', { value: 'krun', selected: d.runtime !== 'container' }, 'krun (libkrun; gives freed memory back to the Mac)'),
-    h('option', { value: 'container', selected: d.runtime === 'container' }, "container (Apple's)"))
+  const runtime = dropdown([
+    { value: 'krun', label: 'krun (libkrun; gives freed memory back to the Mac)' },
+    { value: 'container', label: "container (Apple's)" },
+  ], { value: d.runtime === 'container' ? 'container' : 'krun', label: 'Runtime', disabled: busy })
   runtime.addEventListener('change', () => { d.runtime = runtime.value })
   name.addEventListener('input', () => { d.name = name.value })
   memory.addEventListener('input', () => { d.memory = memory.value })
@@ -6160,9 +6287,9 @@ function skillForm(s, e) {
   const gitEnvs = S.envs.filter((x) => x.service === 'git').map((x) => x.name)
   const wasGitEnv = o?.git_env || ''
   const startGitEnv = back ? back.gitEnv : wasGitEnv
-  const gitEnv = h('select', { id: 'skill-git-env' },
-    h('option', { value: '' }, 'none: a public repository'),
-    ...[...new Set([...gitEnvs, startGitEnv].filter(Boolean))].map((n) => h('option', { value: n, selected: n === startGitEnv }, n)))
+  const gitEnv = dropdown([{ value: '', label: 'none: a public repository' }, ...new Set([...gitEnvs, startGitEnv].filter(Boolean))],
+    { value: startGitEnv, label: 'git env' })
+  gitEnv.id = 'skill-git-env'
   const dir = h('input', { id: 'skill-path', class: 'mono', value: e?.config?.source || '', placeholder: '/Users/you/skills/pdf', autocomplete: 'off', spellcheck: 'false' })
   const many = !e
   const list = h('div', { class: 'skill-found', role: many ? 'group' : 'radiogroup', 'aria-label': 'Skills in the repository' })

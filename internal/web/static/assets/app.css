@@ -551,7 +551,9 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .msg-edit textarea:focus { outline: none; }
 .msg-edit .actions { display: flex; justify-content: flex-end; gap: 8px; }
 .rewound { border-left: 2px solid var(--border); padding-left: 10px; }
-.rewound summary { color: var(--faint); font-size: 12.5px; cursor: pointer; }
+.rewound > summary { display: flex; align-items: center; gap: 6px; width: fit-content; color: var(--faint); font-size: 12.5px; cursor: pointer; list-style: none; }
+.rewound > summary::-webkit-details-marker { display: none; }
+.rewound > summary:hover { color: var(--muted); }
 .rewound-body { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; opacity: .65; }
 .msg-mail { align-self: flex-end; max-width: min(85%, 640px); border: 1px solid var(--border); background: var(--panel); padding: 10px 14px; border-radius: 14px 14px 4px 14px; }
 .msg-mail .who { font-size: 12.5px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
@@ -623,7 +625,7 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .text li + li { margin-top: .2em; }
 .text li > :is(p, ul, ol, .codeblock, blockquote, .table-wrap) { margin-bottom: .3em; }
 .text li.task { list-style: none; }
-.text li.task > input, .text li.task > p > input { margin: 0 .45em 0 -1.35em; vertical-align: -1px; }
+.text li.task > input, .text li.task > p > input { margin: 0 .45em 0 -1.35em; vertical-align: -3px; }
 .text blockquote { margin: 0 0 .6em; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
 .text hr { border: 0; border-top: 1px solid var(--border); margin: .9em 0; }
 /* A table wider than the message scrolls in its own box. */
@@ -644,8 +646,8 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .steps > summary { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12.5px; cursor: pointer; list-style: none; width: fit-content; }
 .steps > summary::-webkit-details-marker { display: none; }
 .steps > summary:hover { color: var(--muted); }
-.steps > summary .caret { display: inline-flex; transition: transform .12s; }
-.steps[open] > summary .caret { transform: rotate(90deg); }
+.steps > summary .caret, .rewound > summary .caret { display: inline-flex; transition: transform .12s; }
+.steps[open] > summary .caret, .rewound[open] > summary .caret { transform: rotate(90deg); }
 .steps > summary .failed { color: var(--err); }
 .steps-body { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border); }
 .tool summary {
@@ -843,7 +845,7 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 14px; align-content: start; }
 .field label { font-size: 13px; font-weight: 600; }
 .field .hint { color: var(--muted); font-size: 12.5px; }
-.field input, .field textarea, .field .dropdown {
+.field input:where(:not([type="checkbox"], [type="radio"])), .field textarea, .field .dropdown {
   width: 100%;
   padding: 9px 11px;
   border-radius: 8px;
@@ -851,9 +853,6 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
   background: var(--bg);
 }
 .field textarea { min-height: 140px; resize: vertical; }
-/* A checkbox in a field is its own size: width 100% made each one wide
-   enough to squeeze the text beside it into a narrow column. */
-.field input[type="checkbox"] { width: auto; padding: 0; margin: 0; flex: none; }
 .ticks .check .hint { overflow-wrap: anywhere; font-weight: 400; }
 .ticks .check .hint .mode { white-space: nowrap; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -862,6 +861,64 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .segmented button.on { background: var(--accent); color: var(--accent-text); }
 .form-error { color: var(--err); margin: 0 0 12px; }
 .check { display: flex; gap: 8px; align-items: center; }
+/* Checkboxes and radio buttons are the page's own, drawn as the skill
+   list's are, not in the system's accent color. They are still inputs:
+   labels, keys and forms work on them as on any. */
+input:is([type="checkbox"], [type="radio"]) {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--faint);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--accent-text);
+  vertical-align: -3px;
+  cursor: pointer;
+}
+input[type="radio"] { border-radius: 50%; }
+input:is([type="checkbox"], [type="radio"]):hover:not(:disabled, :checked) { border-color: var(--muted); }
+input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
+/* The tick: two sides of a box, turned. Out of the flow, it leaves the
+   box no baseline of its own, the same as a radio's. */
+input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 4px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translate(-50%, -75%) rotate(-45deg);
+  visibility: hidden;
+}
+input[type="checkbox"]:checked::before { visibility: visible; }
+input[type="radio"]:checked { border: 5px solid var(--accent); }
+input:is([type="checkbox"], [type="radio"]):disabled { opacity: .55; cursor: default; }
+/* A task list's boxes say what is done: read only, not out of reach. */
+li.task > input:disabled, li.task > p > input:disabled { opacity: 1; }
+/* Number fields are typed, without the browser's step arrows. */
+input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* A search field's clear button, an x in the page's colors. */
+input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 -2px 0 6px;
+  background: var(--faint);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat;
+  cursor: pointer;
+}
+input[type="search"]::-webkit-search-cancel-button:hover { background: var(--muted); }
 .note { color: var(--muted); font-size: 13px; }
 .note code { background: var(--code); padding: 1px 5px; border-radius: 4px; }
 
@@ -1088,7 +1145,6 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .lookup { display: grid; gap: 6px; }
 .lookup .choices { max-height: 260px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--bg); display: grid; gap: 4px; }
 .lookup .choices .check { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
-.lookup .choices .check input { width: auto; padding: 0; margin: 0; flex: none; }
 .lookup .choices [hidden] { display: none; }
 .lookup .choices .check span:first-of-type { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 .lookup input[disabled] { opacity: .6; }
@@ -1098,7 +1154,6 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .lookup .caps { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 0 4px 26px; font-size: 13px; color: var(--muted); }
 .lookup .caps[hidden] { display: none; }
 .lookup .caps .cap { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; }
-.lookup .caps .cap input { width: auto; padding: 0; margin: 0; flex: none; }
 .lookup .pick { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; font: inherit; }
 .lookup .pick:hover { background: var(--accent-soft); }
 .lookup .pick.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
@@ -1181,15 +1236,15 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .cron-form .when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-weight: 400; font-size: 14px; }
 .cron-form .when[hidden] { display: none; }
 .cron-form .when .dialog-input { width: auto; }
-.cron-form .when input[type="number"].dialog-input { width: 5.5em; flex: none; }
+.cron-form .when :is(input[type="number"], input.clock).dialog-input { width: 5.5em; flex: none; font-variant-numeric: tabular-nums; }
 .cron-form .cron-expr .dialog-input { flex: 1 1 100%; font-family: var(--mono); }
 .cron-form .segmented.days { flex-wrap: wrap; }
 .cron-form .segmented.days button { padding: 7px 9px; }
 .cron-form .hint { color: var(--muted); font-size: 12.5px; font-weight: 400; }
 .cron-form textarea.dialog-input { min-height: 96px; resize: vertical; font: inherit; font-size: 14px; font-weight: 400; }
 .cron-form .busy { display: grid; gap: 8px; margin-top: 4px; font-weight: 400; font-size: 13.5px; }
-.cron-form .busy .check { align-items: baseline; }
-.cron-form .busy input { flex: none; margin: 0; }
+.cron-form .busy .check { align-items: flex-start; }
+.cron-form .busy input { flex: none; margin: 3px 0 0; }
 .cron-form .dialog-actions { margin-top: 6px; }
 .dialog[open] { animation: dialog-in .14s ease-out; }
 .dialog[open]::backdrop { animation: backdrop-in .14s ease-out; }
@@ -1842,7 +1897,6 @@ a.kb-key:hover { color: var(--accent); }
 .kb-d-body.none { white-space: pre-wrap; }
 .kb-md > :first-child, .kb-c-text > :first-child { margin-top: 0; }
 .kb-md > :last-child, .kb-c-text > :last-child { margin-bottom: 0; }
-.kb-md li.task > input:not(:disabled), .kb-md li.task > p > input:not(:disabled) { cursor: pointer; accent-color: var(--accent); }
 .kb-n.all { color: var(--ok); }
 .kb-n + .kb-n { margin-left: 0; }
 .kb-d-body.none { color: var(--faint); }
@@ -1997,6 +2051,15 @@ a.kb-key:hover { color: var(--accent); }
 :root[data-theme="textmode"] .skill-pick .box::before { content: "[ ]"; }
 :root[data-theme="textmode"] .skill-pick.on .box { color: var(--accent); }
 :root[data-theme="textmode"] .skill-pick.on .box::before { content: "[x]"; }
+:root[data-theme="textmode"] input:is([type="checkbox"], [type="radio"]) {
+  width: 3ch; height: 13px; border: 0; border-radius: 0; background: none; color: var(--faint); font: 700 13px/1 var(--mono); white-space: pre;
+}
+:root[data-theme="textmode"] input:is([type="checkbox"], [type="radio"]):checked { color: var(--accent); }
+:root[data-theme="textmode"] input:is([type="checkbox"], [type="radio"])::before { position: absolute; inset: 0; width: auto; height: auto; border: 0; transform: none; visibility: visible; }
+:root[data-theme="textmode"] input[type="checkbox"]::before { content: "[ ]"; }
+:root[data-theme="textmode"] input[type="checkbox"]:checked::before { content: "[x]"; }
+:root[data-theme="textmode"] input[type="radio"]::before { content: "( )"; }
+:root[data-theme="textmode"] input[type="radio"]:checked::before { content: "(•)"; }
 
 /* What is chosen is a bar in inverse video: the open agent, a settings
    page's item, a completion's or a dropdown's active choice. */
