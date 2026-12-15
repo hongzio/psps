@@ -10,24 +10,69 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// libDirs are where Homebrew puts libkrun; PSPS_LIBKRUN_DIR comes first.
+// libkrun, and libkrunfw, the VMs' kernel, which libkrun opens by this bare
+// name.
+const (
+	libkrunFile   = "libkrun.dylib"
+	libkrunfwFile = "libkrunfw.5.dylib"
+)
+
+// brewDirs are where Homebrew links libraries; a variable, for tests.
+var brewDirs = []string{"/opt/homebrew/lib", "/usr/local/lib"}
+
+// libDirs are where to look for both, in order: PSPS_LIBKRUN_DIR; the
+// libexec beside the bin psps runs from, where a release and the repo's
+// `mise run libkrun` put psps's own build of libkrun, with the fixes in
+// third_party/libkrun; Homebrew's.
 func libDirs() []string {
 	var dirs []string
 	if d := os.Getenv("PSPS_LIBKRUN_DIR"); d != "" {
 		dirs = append(dirs, d)
 	}
-	return append(dirs, "/opt/homebrew/lib", "/usr/local/lib")
-}
-
-// LibDir is the directory libkrun and libkrunfw are in, or an error that
-// says how to install them.
-func LibDir() (string, error) {
-	for _, d := range libDirs() {
-		if _, err := os.Stat(filepath.Join(d, "libkrun.dylib")); err == nil {
-			return d, nil
+	if exe, err := os.Executable(); err == nil {
+		if d := libexecOf(exe); d != "" {
+			dirs = append(dirs, d)
 		}
 	}
-	return "", errors.New("libkrun is not installed; install it with `brew install libkrun`")
+	return append(dirs, brewDirs...)
+}
+
+// libexecOf is the libexec beside the bin exe is in, through the links
+// Homebrew makes to it: its keg's.
+func libexecOf(exe string) string {
+	exe, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(exe)), "libexec")
+}
+
+func findLib(file string) (string, bool) {
+	for _, d := range libDirs() {
+		if _, err := os.Stat(filepath.Join(d, file)); err == nil {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// LibDir is the directory libkrun is in, or an error that says how to get
+// it or libkrunfw.
+func LibDir() (string, error) {
+	d, ok := findLib(libkrunFile)
+	if !ok {
+		return "", errors.New("libkrun is not installed: reinstall psps (`brew reinstall psps`), or in the repo `mise run libkrun`")
+	}
+	if _, ok := findLib(libkrunfwFile); !ok {
+		return "", errors.New("libkrunfw, the VMs' kernel, is not installed: `brew install libkrunfw`")
+	}
+	return d, nil
+}
+
+// fwDir is the directory libkrunfw is in.
+func fwDir() string {
+	d, _ := findLib(libkrunfwFile)
+	return d
 }
 
 // lib is libkrun's functions psps calls.
@@ -49,6 +94,8 @@ type lib struct {
 	setConsoleOutput   func(uint32, string) int32
 	setFreePageMode    func(uint32, uint32) int32
 	startEnter         func(uint32) int32
+
+	path string // the libkrun.dylib opened
 }
 
 var (
@@ -59,7 +106,7 @@ var (
 
 // load opens libkrun. libkrun opens libkrunfw, the guest's kernel, by its
 // bare name, which dyld looks for in the working directory among others:
-// the process is in libkrun's directory while it does.
+// the process is in libkrunfw's directory (fwDir) while it does.
 func load() (*lib, error) {
 	loadOnce.Do(func() {
 		dir, err := LibDir()
@@ -67,12 +114,13 @@ func load() (*lib, error) {
 			loadErr = err
 			return
 		}
-		h, err := purego.Dlopen(filepath.Join(dir, "libkrun.dylib"), purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		path := filepath.Join(dir, libkrunFile)
+		h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
 		if err != nil {
 			loadErr = fmt.Errorf("loading libkrun: %w", err)
 			return
 		}
-		l := &lib{}
+		l := &lib{path: path}
 		for name, fn := range map[string]any{
 			"krun_set_log_level":                        &l.setLogLevel,
 			"krun_create_ctx":                           &l.createCtx,

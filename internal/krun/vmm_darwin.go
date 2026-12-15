@@ -42,9 +42,10 @@ func start(cfg Config) error {
 	if err != nil {
 		return err
 	}
-	libDir, _ := LibDir()
+	// Which build runs the VM: psps's own, or Homebrew's as a fallback.
+	fmt.Fprintln(os.Stderr, "libkrun:", l.path)
 	cwd, _ := os.Getwd()
-	os.Chdir(libDir)
+	os.Chdir(fwDir())
 	l.setLogLevel(1)
 	c := l.createCtx()
 	os.Chdir(cwd)

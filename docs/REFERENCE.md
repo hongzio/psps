@@ -12,7 +12,7 @@ On an Apple silicon Mac:
 ```sh
 brew trust hongzio/tap   # Homebrew 7 loads no third-party tap it does not trust
 brew tap hongzio/tap
-brew install psps        # the release's binary; brings libkrun
+brew install psps        # the release's binary and its libkrun; brings libkrunfw
 brew install container   # only for container isolations (--runtime container)
 ```
 
@@ -555,10 +555,14 @@ it). A container isolation can move to krun later (Moving to krun, below):
   nothing. Its VMs never give the Mac back memory their guest has used and
   freed, so a VM holds all it has ever touched until it stops; and one VM
   that stops answering holds up every other's commands (see Kill).
-- **krun** is libkrun (`brew install libkrun`, which psps brings), run by
-  psps itself: each VM is one `psps krun run` process, which is why psps is
-  signed to use the Hypervisor framework. The memory its guest frees goes
-  back to the Mac (free page reporting), so an idle VM shrinks. Its network
+- **krun** is libkrun, run by psps itself: each VM is one `psps krun run`
+  process, which is why psps is signed to use the Hypervisor framework. The
+  libkrun is psps's own build, in its release and installed beside it
+  (`libexec`), with fixes upstream has not released yet
+  (`third_party/libkrun` in the repo); the VMs' kernel, libkrunfw, is
+  Homebrew's. `vmm.log` in a VM's directory says which libkrun runs it.
+  The memory its guest frees goes back to the Mac (free page reporting), so
+  an idle VM shrinks. Its network
   is a user-mode stack in that same process, which reaches the internet as
   any program on the Mac does, and with the fence on drops what goes to
   the Mac's own addresses or any range that is not the internet, as pf does

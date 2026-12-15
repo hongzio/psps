@@ -50,7 +50,7 @@ full-time dispatcher.
 
 ```sh
 brew trust hongzio/tap && brew tap hongzio/tap
-brew install psps                    # brings libkrun with it: nothing else to install
+brew install psps                    # brings its libkrun with it: nothing else to install
 
 psps iso create dev                  # a fenced Linux VM for your agents
 psps iso login dev claude            # and codex; also from the web, even on a phone

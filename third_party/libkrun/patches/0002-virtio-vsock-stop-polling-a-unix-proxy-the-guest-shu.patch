@@ -1,0 +1,101 @@
+From d80e1ed298547d6cfabd475697d17b05d9e90226 Mon Sep 17 00:00:00 2001
+From: hongzio <11085613+hongzio@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 18:23:02 +0900
+Subject: [PATCH 2/2] virtio/vsock: stop polling a unix proxy the guest shut
+ down
+
+When the guest shuts down both directions of a connection, the Unix
+proxy shuts its host socket down, resets the connection and leaves the
+proxy for the reaper, but kept the socket registered for IN. After
+shutdown(2) the socket is readable for good, so the muxer thread woke on
+it nonstop, found the proxy Closed and did nothing, burning a full core
+until the reaper dropped the proxy five seconds later. Every exec whose
+guest side closes first did this; a host that runs them every few
+seconds kept a core busy all the time.
+
+Disarm the socket on the full shutdown, and make events still in flight
+for a Closed proxy a no-op, as upstream main now does.
+---
+ src/devices/src/virtio/vsock/unix.rs | 45 +++++++++++++++++++++++++++-
+ 1 file changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/src/devices/src/virtio/vsock/unix.rs b/src/devices/src/virtio/vsock/unix.rs
+index 287a513..6598460 100644
+--- a/src/devices/src/virtio/vsock/unix.rs
++++ b/src/devices/src/virtio/vsock/unix.rs
+@@ -587,6 +587,10 @@ impl Proxy for UnixProxy {
+         self.push_reset();
+         let mut update = self.release();
+         self.status = ProxyStatus::Closed;
++        // shutdown(2) above left the socket readable for good: armed, it
++        // would wake the muxer thread nonstop until the reaper drops the
++        // proxy.
++        update.polling = Some((self.id, self.fd.as_raw_fd(), EventSet::empty()));
+         update.signal_queue = true;
+         update
+     }
+@@ -613,6 +617,12 @@ impl Proxy for UnixProxy {
+     }
+ 
+     fn process_event(&mut self, evset: EventSet) -> ProxyUpdate {
++        // A closed proxy was reset and disarmed already; an event still in
++        // flight has nothing left to do.
++        if self.status == ProxyStatus::Closed {
++            return ProxyUpdate::default();
++        }
++
+         let mut update = ProxyUpdate::default();
+ 
+         // A hung-up stream can still contain data, including more than the guest
+@@ -819,7 +829,7 @@ mod tests {
+     use std::os::unix::net::UnixStream;
+     use std::sync::{Arc, Mutex};
+ 
+-    use vm_memory::{Bytes, GuestAddress, GuestMemoryMmap};
++    use vm_memory::{Address, Bytes, GuestAddress, GuestMemoryMmap};
+ 
+     use super::*;
+     use crate::virtio::queue::tests::VirtQueue;
+@@ -906,6 +916,39 @@ mod tests {
+         assert_eq!(ring.used.ring[0].get().len, 0);
+     }
+ 
++    /// The guest's shutdown of both directions, as a TX packet.
++    fn full_shutdown(mem: &GuestMemoryMmap) -> VsockPacket {
++        let ring = VirtQueue::new(GuestAddress(0x3000), mem, 1);
++        let hdr = GuestAddress(0x3800);
++        mem.write_obj(uapi::VSOCK_OP_SHUTDOWN.to_le(), hdr.unchecked_add(30))
++            .unwrap();
++        let flags = uapi::VSOCK_FLAGS_SHUTDOWN_RCV | uapi::VSOCK_FLAGS_SHUTDOWN_SEND;
++        mem.write_obj(flags.to_le(), hdr.unchecked_add(32)).unwrap();
++        ring.dtable[0].set(hdr.0, VSOCK_PKT_HDR_SIZE as u32, 0, 0);
++        ring.avail.ring[0].set(0);
++        ring.avail.idx.set(1);
++        let head = ring.create_queue().pop(mem).unwrap();
++        VsockPacket::from_tx_virtq_head(&head).unwrap()
++    }
++
++    // shutdown(2) on the host socket leaves it readable for good: armed,
++    // a closed proxy would wake the muxer until the reaper drops it.
++    #[test]
++    fn guest_full_shutdown_stops_polling_the_socket() {
++        let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x4000)]).unwrap();
++        let ring = VirtQueue::new(GuestAddress(0), &mem, 2);
++        let (mut proxy, _peer) = connected_proxy(&mem, &ring);
++
++        let update = proxy.shutdown(&full_shutdown(&mem));
++        assert_eq!(proxy.status, ProxyStatus::Closed);
++        assert_eq!(update.polling.map(|p| p.2), Some(EventSet::empty()));
++
++        // An event already in flight does nothing more.
++        let update = proxy.process_event(EventSet::IN | EventSet::HANG_UP);
++        assert!(update.polling.is_none() && !update.signal_queue);
++        assert!(matches!(update.remove_proxy, ProxyRemoval::Keep));
++    }
++
+     #[test]
+     fn a_kick_leaves_a_proxy_waiting_for_credit_to_its_credit_update() {
+         let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x4000)]).unwrap();
+-- 
+2.56.1
+

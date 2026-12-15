@@ -1,0 +1,650 @@
+From d32392e4831d78035f342f83e7b7990f4cb189df Mon Sep 17 00:00:00 2001
+From: hongzio <11085613+hongzio@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 18:11:51 +0900
+Subject: [PATCH 1/2] virtio/vsock: stop the unix proxy spinning without guest
+ RX buffers
+
+A connected Unix proxy whose host socket was readable while the guest
+had no usable RX buffer left its level-triggered IN interest armed:
+recv_pkt() found no buffer (or parked an unusable one back at the queue
+head) and returned without a state change, so the muxer thread woke on
+the same readiness forever and burned a full core until the guest
+happened to post more buffers.
+
+Pause reads instead. A proxy that runs out of RX buffers disarms its
+socket and is remembered by the muxer thread; the guest's next RX queue
+kick, forwarded over an eventfd, resumes it. An unusable buffer is
+returned to the guest empty and handled as a credit wait, whose credit
+update re-arms the socket. push_packet() and drain_rxq() return such
+buffers empty too, keeping the packet for the next usable one instead
+of leaking the descriptor.
+
+This is the Unix proxy part of upstream ca6afe4 ("stop the muxer
+spinning on unusable guest buffers") and 9f005b2 ("pause socket reads
+when guest RX buffers run out"), ported to stable-1.19.x; the TSI
+proxies are left as they are.
+---
+ src/devices/src/virtio/vsock/device.rs        |   2 +-
+ src/devices/src/virtio/vsock/event_handler.rs |   3 +
+ src/devices/src/virtio/vsock/muxer.rs         |  40 ++++-
+ src/devices/src/virtio/vsock/muxer_thread.rs  | 141 +++++++++++++--
+ src/devices/src/virtio/vsock/proxy.rs         |   8 +
+ src/devices/src/virtio/vsock/unix.rs          | 163 +++++++++++++++++-
+ 6 files changed, 328 insertions(+), 29 deletions(-)
+
+diff --git a/src/devices/src/virtio/vsock/device.rs b/src/devices/src/virtio/vsock/device.rs
+index a61043b..ef49aa9 100644
+--- a/src/devices/src/virtio/vsock/device.rs
++++ b/src/devices/src/virtio/vsock/device.rs
+@@ -58,7 +58,7 @@ impl Vsock {
+     ) -> super::Result<Vsock> {
+         Ok(Vsock {
+             cid,
+-            muxer: VsockMuxer::new(cid, host_port_map, unix_ipc_port_map, tsi_flags),
++            muxer: VsockMuxer::new(cid, host_port_map, unix_ipc_port_map, tsi_flags)?,
+             queue_rx: None,
+             queue_tx: None,
+             queue_events: Vec::new(),
+diff --git a/src/devices/src/virtio/vsock/event_handler.rs b/src/devices/src/virtio/vsock/event_handler.rs
+index b7fb157..8215628 100644
+--- a/src/devices/src/virtio/vsock/event_handler.rs
++++ b/src/devices/src/virtio/vsock/event_handler.rs
+@@ -28,6 +28,9 @@ impl Vsock {
+             error!("Failed to get vsock rx queue event: {e:?}");
+         } else {
+             raise_irq |= self.process_stream_rx();
++            // The muxer thread may have paused proxies that ran out of RX
++            // buffers; the kick announces that the guest posted new ones.
++            self.muxer.notify_rx_available();
+         }
+         raise_irq
+     }
+diff --git a/src/devices/src/virtio/vsock/muxer.rs b/src/devices/src/virtio/vsock/muxer.rs
+index 81f2467..52e44cc 100644
+--- a/src/devices/src/virtio/vsock/muxer.rs
++++ b/src/devices/src/virtio/vsock/muxer.rs
+@@ -20,6 +20,7 @@ use super::TsiFlags;
+ use super::VsockError;
+ use crossbeam_channel::{unbounded, Sender};
+ use utils::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
++use utils::eventfd::{EventFd, EFD_NONBLOCK};
+ use vm_memory::GuestMemoryMmap;
+ 
+ use crate::virtio::InterruptTransport;
+@@ -83,10 +84,22 @@ pub fn push_packet(
+ ) {
+     let mut queue = queue_mutex.lock().unwrap();
+     if let Some(head) = queue.pop(mem) {
+-        if let Ok(mut pkt) = VsockPacket::from_rx_virtq_head(&head) {
+-            rx_to_pkt(cid, rx, &mut pkt);
+-            if let Err(e) = queue.add_used(mem, head.index, pkt.hdr().len() as u32 + pkt.len()) {
+-                error!("failed to add used elements to the queue: {e:?}");
++        match VsockPacket::from_rx_virtq_head(&head) {
++            Ok(mut pkt) => {
++                rx_to_pkt(cid, rx, &mut pkt);
++                if let Err(e) = queue.add_used(mem, head.index, pkt.hdr().len() as u32 + pkt.len())
++                {
++                    error!("failed to add used elements to the queue: {e:?}");
++                }
++            }
++            Err(_) => {
++                // Return the unusable buffer empty, instead of leaking it, and
++                // keep the packet for the next usable one.
++                if let Err(e) = queue.add_used(mem, head.index, 0) {
++                    error!("failed to add used elements to the queue: {e:?}");
++                }
++                drop(queue);
++                rxq_mutex.lock().unwrap().push(rx);
+             }
+         }
+     } else {
+@@ -108,6 +121,9 @@ pub struct VsockMuxer {
+     reaper_sender: Option<Sender<u64>>,
+     unix_ipc_port_map: Option<HashMap<u32, (PathBuf, bool)>>,
+     tsi_flags: TsiFlags,
++    /// Written on each guest RX queue kick, for the muxer thread to resume
++    /// proxies that paused for want of RX buffers.
++    rx_available_evt: EventFd,
+ }
+ 
+ impl VsockMuxer {
+@@ -116,8 +132,8 @@ impl VsockMuxer {
+         host_port_map: Option<HashMap<u16, u16>>,
+         unix_ipc_port_map: Option<HashMap<u32, (PathBuf, bool)>>,
+         tsi_flags: TsiFlags,
+-    ) -> Self {
+-        VsockMuxer {
++    ) -> super::Result<Self> {
++        Ok(VsockMuxer {
+             cid,
+             host_port_map,
+             queue: None,
+@@ -129,7 +145,8 @@ impl VsockMuxer {
+             reaper_sender: None,
+             unix_ipc_port_map,
+             tsi_flags,
+-        }
++            rx_available_evt: EventFd::new(EFD_NONBLOCK).map_err(VsockError::EventFd)?,
++        })
+     }
+ 
+     pub(crate) fn activate(
+@@ -161,6 +178,7 @@ impl VsockMuxer {
+             interrupt.clone(),
+             sender.clone(),
+             self.unix_ipc_port_map.clone().unwrap_or_default(),
++            self.rx_available_evt.try_clone().unwrap(),
+         );
+         thread.run();
+ 
+@@ -169,6 +187,14 @@ impl VsockMuxer {
+         reaper.run();
+     }
+ 
++    /// Wake the muxer thread so it resumes proxies that stopped polling
++    /// after the guest ran out of RX buffers.
++    pub(crate) fn notify_rx_available(&self) {
++        if let Err(e) = self.rx_available_evt.write(1) {
++            error!("failed to notify rx buffers available: {e:?}");
++        }
++    }
++
+     pub(crate) fn has_pending_rx(&self) -> bool {
+         !self.rxq.lock().unwrap().is_empty()
+     }
+diff --git a/src/devices/src/virtio/vsock/muxer_thread.rs b/src/devices/src/virtio/vsock/muxer_thread.rs
+index f8ea8ec..93c6cf5 100644
+--- a/src/devices/src/virtio/vsock/muxer_thread.rs
++++ b/src/devices/src/virtio/vsock/muxer_thread.rs
+@@ -1,5 +1,5 @@
+-use std::collections::HashMap;
+-use std::os::unix::io::RawFd;
++use std::collections::{HashMap, HashSet};
++use std::os::unix::io::{AsRawFd, RawFd};
+ use std::path::PathBuf;
+ use std::sync::{Arc, Mutex};
+ use std::thread;
+@@ -17,8 +17,14 @@ use crate::virtio::InterruptTransport;
+ use crossbeam_channel::Sender;
+ use rand::{rng, rngs::ThreadRng, Rng};
+ use utils::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
++use utils::eventfd::EventFd;
+ use vm_memory::GuestMemoryMmap;
+ 
++/// Reserved epoll data marking the guest-RX-available notification rather
++/// than a proxy id. No proxy can use it: the low word holds a local port
++/// below `u32::MAX` and guest socket ports never reach `u32::MAX`.
++const RX_AVAILABLE_ID: u64 = u64::MAX;
++
+ pub struct MuxerThread {
+     cid: u64,
+     pub epoll: Epoll,
+@@ -29,6 +35,10 @@ pub struct MuxerThread {
+     interrupt: InterruptTransport,
+     reaper_sender: Sender<u64>,
+     unix_ipc_port_map: HashMap<u32, (PathBuf, bool)>,
++    rx_available_evt: EventFd,
++    /// Proxies paused for want of guest RX buffers, resumed on the next
++    /// RX queue kick.
++    starved: Mutex<HashSet<u64>>,
+ }
+ 
+ impl MuxerThread {
+@@ -43,6 +53,7 @@ impl MuxerThread {
+         interrupt: InterruptTransport,
+         reaper_sender: Sender<u64>,
+         unix_ipc_port_map: HashMap<u32, (PathBuf, bool)>,
++        rx_available_evt: EventFd,
+     ) -> Self {
+         MuxerThread {
+             cid,
+@@ -54,6 +65,8 @@ impl MuxerThread {
+             interrupt,
+             reaper_sender,
+             unix_ipc_port_map,
++            rx_available_evt,
++            starved: Mutex::new(HashSet::new()),
+         }
+     }
+ 
+@@ -69,20 +82,21 @@ impl MuxerThread {
+         let mut rxq = self.rxq.lock().unwrap();
+         let mut drained = false;
+ 
+-        while let Some(rx) = rxq.pop() {
+-            if let Some(head) = queue.pop(&self.mem) {
+-                if let Ok(mut pkt) = VsockPacket::from_rx_virtq_head(&head) {
+-                    rx_to_pkt(self.cid, rx, &mut pkt);
+-                    if let Err(e) =
+-                        queue.add_used(&self.mem, head.index, pkt.hdr().len() as u32 + pkt.len())
+-                    {
+-                        error!("failed to add used elements to the queue: {e:?}");
+-                    }
+-                    drained = true;
+-                }
+-            } else {
+-                rxq.push(rx);
++        while !rxq.is_empty() {
++            let Some(head) = queue.pop(&self.mem) else {
+                 break;
++            };
++            // An unusable buffer goes back to the guest empty, instead of
++            // leaking, and the packet waits, in order, for the next one.
++            let used_len = if let Ok(mut pkt) = VsockPacket::from_rx_virtq_head(&head) {
++                rx_to_pkt(self.cid, rxq.pop().unwrap(), &mut pkt);
++                pkt.hdr().len() as u32 + pkt.len()
++            } else {
++                0
++            };
++            match queue.add_used(&self.mem, head.index, used_len) {
++                Ok(()) => drained = true,
++                Err(e) => error!("failed to add used elements to the queue: {e:?}"),
+             }
+         }
+ 
+@@ -116,16 +130,22 @@ impl MuxerThread {
+             self.send_credit_request(credit_rx);
+         }
+ 
++        if update.rx_starved {
++            self.starved.lock().unwrap().insert(id);
++        }
++
+         match update.remove_proxy {
+             ProxyRemoval::Keep => {}
+             ProxyRemoval::Immediate => {
+                 warn!("immediately removing proxy: {id}");
+                 self.proxy_map.write().unwrap().remove(&id);
++                self.starved.lock().unwrap().remove(&id);
+             }
+             ProxyRemoval::Deferred => {
+                 warn!("deferring proxy removal: {id}");
+                 if self.reaper_sender.send(id).is_err() {
+                     self.proxy_map.write().unwrap().remove(&id);
++                    self.starved.lock().unwrap().remove(&id);
+                 }
+             }
+         }
+@@ -198,9 +218,31 @@ impl MuxerThread {
+         }
+     }
+ 
++    fn resume_starved_proxies(&self) {
++        let starved: Vec<u64> = self.starved.lock().unwrap().drain().collect();
++        let proxies = self.proxy_map.read().unwrap();
++        for id in starved {
++            // A proxy the reaper removed leaves its id behind; it dies here.
++            let Some(proxy) = proxies.get(&id) else {
++                continue;
++            };
++            let mut proxy = proxy.lock().unwrap();
++            if let Some((id, fd, events)) = proxy.resume_rx() {
++                self.update_polling(id, fd, events);
++            }
++        }
++    }
++
+     fn work(self) {
+         let mut thread_rng = rng();
+         self.create_lisening_ipc_sockets();
++        if let Err(e) = self.epoll.ctl(
++            ControlOperation::Add,
++            self.rx_available_evt.as_raw_fd(),
++            &EpollEvent::new(EventSet::IN, RX_AVAILABLE_ID),
++        ) {
++            error!("failed to register the rx-available event: {e:?}");
++        }
+         loop {
+             if self.drain_rxq() {
+                 self.interrupt.signal_used_queue();
+@@ -217,6 +259,13 @@ impl MuxerThread {
+                         let evset = EventSet::from_bits(ev.events).unwrap();
+                         let id = ev.data();
+ 
++                        if id == RX_AVAILABLE_ID {
++                            // Several kicks may be queued; one resume covers them.
++                            while self.rx_available_evt.read().is_ok() {}
++                            self.resume_starved_proxies();
++                            continue;
++                        }
++
+                         let update = self.proxy_map.read().unwrap().get(&id).map(|proxy_lock| {
+                             let mut proxy = proxy_lock.lock().unwrap();
+                             let mut update = proxy.process_event(evset);
+@@ -240,3 +289,65 @@ impl MuxerThread {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use std::collections::HashMap;
++    use std::io::Write;
++    use std::os::unix::net::UnixStream;
++    use std::sync::RwLock;
++
++    use crossbeam_channel::unbounded;
++    use utils::eventfd::EFD_NONBLOCK;
++    use vm_memory::GuestAddress;
++
++    use super::*;
++    use crate::legacy::DummyIrqChip;
++    use crate::virtio::queue::tests::VirtQueue as TestQueue;
++    use crate::virtio::vsock::proxy::ProxyStatus;
++
++    #[test]
++    fn rx_kick_rearms_a_starved_proxy() {
++        let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x4000)]).unwrap();
++        let ring = TestQueue::new(GuestAddress(0), &mem, 2);
++        let queue = Arc::new(Mutex::new(ring.create_queue()));
++        let rxq = Arc::new(Mutex::new(MuxerRxQ::new()));
++        let proxies: ProxyMap = Arc::new(RwLock::new(HashMap::new()));
++        let (reaper_sender, _reaper) = unbounded();
++        let thread = MuxerThread::new(
++            3,
++            Epoll::new().unwrap(),
++            rxq.clone(),
++            proxies.clone(),
++            mem.clone(),
++            queue.clone(),
++            InterruptTransport::new(DummyIrqChip::new().into(), "vsock".into()).unwrap(),
++            reaper_sender,
++            HashMap::new(),
++            EventFd::new(EFD_NONBLOCK).unwrap(),
++        );
++
++        let id = 7;
++        let (socket, mut peer) = UnixStream::pair().unwrap();
++        let mut proxy =
++            UnixProxy::new_reverse(id, 3, 620, 1024, socket.into(), mem.clone(), queue, rxq);
++        proxy.status = ProxyStatus::Connected;
++        peer.write_all(b"payload").unwrap();
++        thread.update_polling(id, proxy.as_raw_fd(), EventSet::IN);
++
++        // No RX buffers: the proxy pauses and the thread remembers it.
++        let update = proxy.process_event(EventSet::IN);
++        proxies
++            .write()
++            .unwrap()
++            .insert(id, Mutex::new(Box::new(proxy)));
++        thread.process_proxy_update(id, update, &mut rng());
++        let mut events = vec![EpollEvent::new(EventSet::empty(), 0); 4];
++        assert_eq!(thread.epoll.wait(events.len(), 0, &mut events).unwrap(), 0);
++
++        thread.resume_starved_proxies();
++        assert_eq!(thread.epoll.wait(events.len(), 0, &mut events).unwrap(), 1);
++        assert_eq!(events[0].data(), id);
++        assert!(thread.starved.lock().unwrap().is_empty());
++    }
++}
+diff --git a/src/devices/src/virtio/vsock/proxy.rs b/src/devices/src/virtio/vsock/proxy.rs
+index a003624..e7ad41d 100644
+--- a/src/devices/src/virtio/vsock/proxy.rs
++++ b/src/devices/src/virtio/vsock/proxy.rs
+@@ -60,6 +60,9 @@ pub struct ProxyUpdate {
+     pub new_proxy: Option<(u32, OwnedFd, AddressFamily, NewProxyType)>,
+     pub push_accept: Option<(u64, u64)>,
+     pub push_credit_req: Option<MuxerRx>,
++    /// The proxy stopped polling its socket because the guest had no RX
++    /// buffers left; it waits for `resume_rx`.
++    pub rx_starved: bool,
+ }
+ 
+ impl fmt::Display for ProxyError {
+@@ -97,4 +100,9 @@ pub trait Proxy: Send + AsRawFd {
+     }
+     fn release(&mut self) -> ProxyUpdate;
+     fn process_event(&mut self, evset: EventSet) -> ProxyUpdate;
++    /// Clear the RX starvation state, if any, and return the polling
++    /// interest to resume. Called once the guest has posted RX buffers.
++    fn resume_rx(&mut self) -> Option<(u64, RawFd, EventSet)> {
++        None
++    }
+ }
+diff --git a/src/devices/src/virtio/vsock/unix.rs b/src/devices/src/virtio/vsock/unix.rs
+index ce0c078..287a513 100644
+--- a/src/devices/src/virtio/vsock/unix.rs
++++ b/src/devices/src/virtio/vsock/unix.rs
+@@ -46,6 +46,9 @@ pub struct UnixProxy {
+     last_tx_cnt_sent: Wrapping<u32>,
+     push_cnt: Wrapping<u32>,
+     rx_cnt: Wrapping<u32>,
++    /// The guest had no RX buffer for the socket's pending data: polling is
++    /// off until an RX queue kick (`resume_rx`).
++    rx_starved: bool,
+ }
+ 
+ fn proxy_fd_create(id: u64) -> Result<OwnedFd, ProxyError> {
+@@ -121,6 +124,7 @@ impl UnixProxy {
+             last_tx_cnt_sent: Wrapping(0),
+             push_cnt: Wrapping(0),
+             rx_cnt: Wrapping(0),
++            rx_starved: false,
+         })
+     }
+ 
+@@ -155,6 +159,7 @@ impl UnixProxy {
+             peer_fwd_cnt: Wrapping(0),
+             push_cnt: Wrapping(0),
+             path: Default::default(),
++            rx_starved: false,
+         }
+     }
+ 
+@@ -255,7 +260,19 @@ impl UnixProxy {
+         let mut wait_credit = false;
+         let mut queue = self.queue.lock().unwrap();
+ 
+-        while let Some(head) = queue.pop(&self.mem) {
++        loop {
++            let Some(head) = queue.pop(&self.mem) else {
++                // Out of guest RX buffers with the socket possibly still
++                // readable: a level-triggered IN left armed would spin the
++                // muxer until the guest posts more, so polling stops until
++                // its next RX queue kick (resume_rx).
++                self.rx_starved = true;
++                break;
++            };
++            // A head that cannot hold a packet is returned to the guest empty
++            // instead of being parked at the queue head, where a readable host
++            // socket would trip the event loop forever.
++            let mut bad_buffer = false;
+             let len = match VsockPacket::from_rx_virtq_head(&head) {
+                 Ok(mut pkt) => match self.recv_to_pkt(&mut pkt) {
+                     RecvPkt::WaitForCredit => {
+@@ -276,10 +293,22 @@ impl UnixProxy {
+                 },
+                 Err(e) => {
+                     debug!("recv_pkt: RX queue error: {e:?}");
++                    bad_buffer = true;
+                     0
+                 }
+             };
+ 
++            if bad_buffer {
++                // Reported as a credit wait: the socket is disarmed and the
++                // guest prompted with a credit request, whose answer re-arms it.
++                wait_credit = true;
++                have_used = true;
++                if let Err(e) = queue.add_used(&self.mem, head.index, 0) {
++                    error!("failed to add used elements to the queue: {e:?}");
++                }
++                continue;
++            }
++
+             if len == 0 {
+                 queue.undo_pop();
+                 break;
+@@ -496,8 +525,9 @@ impl Proxy for UnixProxy {
+ 
+         self.status = ProxyStatus::Connected;
+ 
++        // Still without RX buffers, the socket stays off until resume_rx.
+         ProxyUpdate {
+-            polling: Some((self.id, self.fd.as_raw_fd(), EventSet::IN)),
++            polling: (!self.rx_starved).then(|| (self.id, self.fd.as_raw_fd(), EventSet::IN)),
+             ..Default::default()
+         }
+     }
+@@ -611,9 +641,10 @@ impl Proxy for UnixProxy {
+ 
+         if evset.intersects(EventSet::IN | EventSet::HANG_UP) {
+             debug!("process_event: IN");
+-            if self.status == ProxyStatus::Connected {
++            if self.status == ProxyStatus::Connected && !self.rx_starved {
+                 let (signal_queue, wait_credit) = self.recv_pkt();
+                 update.signal_queue = signal_queue;
++                update.rx_starved = self.rx_starved;
+ 
+                 if wait_credit && self.status != ProxyStatus::WaitingCreditUpdate {
+                     self.status = ProxyStatus::WaitingCreditUpdate;
+@@ -636,12 +667,18 @@ impl Proxy for UnixProxy {
+                     update.polling = Some((self.id(), self.fd.as_raw_fd(), EventSet::empty()));
+                     update.remove_proxy = ProxyRemoval::Deferred;
+                     return update;
+-                } else if self.status == ProxyStatus::WaitingCreditUpdate {
+-                    debug!("process_event: WaitingCreditUpdate");
++                } else if self.status == ProxyStatus::WaitingCreditUpdate || self.rx_starved {
++                    debug!(
++                        "process_event: pausing reads: status={:?} rx_starved={}",
++                        self.status, self.rx_starved
++                    );
+                     update.polling = Some((self.id(), self.fd.as_raw_fd(), EventSet::empty()));
+                 }
+             } else {
+-                debug!("EventSet::IN while not connected: {:?}", self.status);
++                debug!(
++                    "EventSet::IN while not reading: {:?} rx_starved={}",
++                    self.status, self.rx_starved
++                );
+             }
+         }
+ 
+@@ -659,6 +696,14 @@ impl Proxy for UnixProxy {
+ 
+         update
+     }
++
++    fn resume_rx(&mut self) -> Option<(u64, RawFd, EventSet)> {
++        let was_starved = self.rx_starved;
++        self.rx_starved = false;
++        // One still waiting for credit is re-armed by the credit update.
++        (was_starved && self.status == ProxyStatus::Connected)
++            .then(|| (self.id, self.fd.as_raw_fd(), EventSet::IN))
++    }
+ }
+ 
+ impl AsRawFd for UnixProxy {
+@@ -767,3 +812,109 @@ impl AsRawFd for UnixAcceptorProxy {
+         self.fd.as_raw_fd()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use std::io::Write;
++    use std::os::unix::net::UnixStream;
++    use std::sync::{Arc, Mutex};
++
++    use vm_memory::{Bytes, GuestAddress, GuestMemoryMmap};
++
++    use super::*;
++    use crate::virtio::queue::tests::VirtQueue;
++    use crate::virtio::queue::VIRTQ_DESC_F_WRITE;
++    use crate::virtio::vsock::muxer_rxq::MuxerRxQ;
++    use crate::virtio::vsock::packet::VSOCK_PKT_HDR_SIZE;
++
++    /// A connected proxy with data waiting on its host socket, over an RX
++    /// ring with no buffers posted yet.
++    fn connected_proxy(mem: &GuestMemoryMmap, ring: &VirtQueue) -> (UnixProxy, UnixStream) {
++        let (socket, mut peer) = UnixStream::pair().unwrap();
++        let mut proxy = UnixProxy::new_reverse(
++            1,
++            3,
++            620,
++            1024,
++            socket.into(),
++            mem.clone(),
++            Arc::new(Mutex::new(ring.create_queue())),
++            Arc::new(Mutex::new(MuxerRxQ::new())),
++        );
++        proxy.status = ProxyStatus::Connected;
++        proxy.peer_buf_alloc = 256;
++        peer.write_all(b"payload").unwrap();
++        (proxy, peer)
++    }
++
++    fn post(ring: &VirtQueue, slot: u16, addr: u64, len: u32, flags: u16) {
++        ring.dtable[slot as usize].set(addr, len, flags, 0);
++        ring.avail.ring[slot as usize].set(slot);
++        ring.avail.idx.set(slot + 1);
++    }
++
++    #[test]
++    fn no_rx_buffers_pauses_reads_until_the_guest_posts_more() {
++        let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x4000)]).unwrap();
++        let ring = VirtQueue::new(GuestAddress(0), &mem, 2);
++        let (mut proxy, _peer) = connected_proxy(&mem, &ring);
++
++        // A level-triggered IN left armed here is the muxer spinning.
++        let update = proxy.process_event(EventSet::IN);
++        assert!(update.rx_starved);
++        assert_eq!(update.polling.map(|p| p.2), Some(EventSet::empty()));
++        // An event already in flight reads nothing while paused.
++        let update = proxy.process_event(EventSet::IN);
++        assert!(update.polling.is_none() && !update.signal_queue);
++
++        post(
++            &ring,
++            0,
++            0x1000,
++            VSOCK_PKT_HDR_SIZE as u32 + 32,
++            VIRTQ_DESC_F_WRITE,
++        );
++        assert_eq!(proxy.resume_rx().map(|p| p.2), Some(EventSet::IN));
++        assert!(proxy.resume_rx().is_none(), "resumed once");
++
++        let update = proxy.process_event(EventSet::IN);
++        assert!(update.signal_queue);
++        assert_eq!(ring.used.idx.get(), 1);
++        let mut payload = [0; 7];
++        mem.read_slice(
++            &mut payload,
++            GuestAddress(0x1000 + VSOCK_PKT_HDR_SIZE as u64),
++        )
++        .unwrap();
++        assert_eq!(&payload, b"payload");
++    }
++
++    #[test]
++    fn unusable_rx_buffer_is_returned_empty_and_waits_for_credit() {
++        let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x4000)]).unwrap();
++        let ring = VirtQueue::new(GuestAddress(0), &mem, 2);
++        let (mut proxy, _peer) = connected_proxy(&mem, &ring);
++        // Read-only, which no RX buffer may be.
++        post(&ring, 0, 0x1000, VSOCK_PKT_HDR_SIZE as u32 + 32, 0);
++
++        let update = proxy.process_event(EventSet::IN);
++        assert_eq!(update.polling.map(|p| p.2), Some(EventSet::empty()));
++        assert!(update.signal_queue);
++        assert!(update.push_credit_req.is_some());
++        assert_eq!(proxy.status, ProxyStatus::WaitingCreditUpdate);
++        assert_eq!(ring.used.idx.get(), 1);
++        assert_eq!(ring.used.ring[0].get().len, 0);
++    }
++
++    #[test]
++    fn a_kick_leaves_a_proxy_waiting_for_credit_to_its_credit_update() {
++        let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x4000)]).unwrap();
++        let ring = VirtQueue::new(GuestAddress(0), &mem, 2);
++        let (mut proxy, _peer) = connected_proxy(&mem, &ring);
++        proxy.process_event(EventSet::IN);
++        proxy.status = ProxyStatus::WaitingCreditUpdate;
++
++        assert!(proxy.resume_rx().is_none());
++        assert!(!proxy.rx_starved);
++    }
++}
+-- 
+2.56.1
+

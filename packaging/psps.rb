@@ -11,13 +11,18 @@ class Psps < Formula
   # to use the Hypervisor framework. The shim is linux/arm64: Apple silicon
   # only. An isolation's VM is run by psps itself on libkrun (krun), or by
   # Apple's container, which is not a dependency: install it to make
-  # container isolations (`psps iso create --runtime container`).
+  # container isolations (`psps iso create --runtime container`). The
+  # libkrun is psps's own build, in the release with fixes upstream has not
+  # released yet (third_party/libkrun in the repo); libkrunfw, the VMs'
+  # kernel, is Homebrew's.
   depends_on arch: :arm64
-  depends_on "libkrun"
+  depends_on "libkrunfw"
   depends_on :macos
 
   def install
     bin.install "psps"
+    # Where psps looks for libkrun before Homebrew's lib.
+    libexec.install "libkrun.dylib"
   end
 
   def caveats

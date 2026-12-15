@@ -1,0 +1,5 @@
+# The libkrun psps runs krun VMs on: upstream at this commit, with patches/
+# applied in order (scripts/libkrun.sh). Sourced by sh.
+repo=https://github.com/containers/libkrun.git
+branch=stable-1.19.x
+commit=3b6974bc877838710bf878cc4e97b4268f065f21

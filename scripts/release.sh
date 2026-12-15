@@ -1,7 +1,8 @@
 #!/bin/sh
 # Publishes psps <version>: tags main, builds psps for Apple silicon, attaches
-# it to a GitHub release and points the formula in the Homebrew tap at it,
-# from packaging/psps.rb. Homebrew installs that binary as it is.
+# it to a GitHub release with psps's libkrun (third_party/libkrun) and points
+# the formula in the Homebrew tap at it, from packaging/psps.rb. Homebrew
+# installs them as they are.
 # Usage: sh scripts/release.sh 0.1.0
 #   TAP_DIR   hongzio/homebrew-tap clone (default: the one brew uses)
 set -eu
@@ -40,7 +41,10 @@ GOOS=darwin GOARCH=arm64 mise exec -- go build -trimpath \
 codesign -f -s - --entitlements packaging/psps.entitlements "$out/psps"
 [ "$("$out/psps" version)" = "psps $version" ] || die "the build does not say it is $version"
 lipo "$out/psps" -verify_arch arm64 || die "the build is not arm64"
-tar -C "$out" -czf "$out/$name.tar.gz" psps
+# The libkrun krun VMs run on, from the cache unless what goes into it changed.
+mise run libkrun "$out"
+lipo "$out/libkrun.dylib" -verify_arch arm64 || die "libkrun is not arm64"
+tar -C "$out" -czf "$out/$name.tar.gz" psps libkrun.dylib
 sha=$(shasum -a 256 "$out/$name.tar.gz" | cut -d ' ' -f 1)
 
 git tag -a "$tag" -m "psps $version"

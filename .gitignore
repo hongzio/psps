@@ -1,4 +1,5 @@
 /bin/
+/libexec/
 /internal/isolation/assets/psps-shim
 /.dev/
 .docs
