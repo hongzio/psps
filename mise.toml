@@ -1,5 +1,5 @@
 [tools]
-go = "1.27.3"
+go = "1.27.4"
 
 [env]
 # Pure-Go everywhere (modernc sqlite): the shim cross-compiles for linux with
