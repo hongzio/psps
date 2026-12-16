@@ -772,11 +772,28 @@ func TestLandsOnNewestAgentAndMovesWithKeys(t *testing.T) {
 	}
 	h.key("k")
 	h.drainFeed()
-	if h.m.sel != "aaaa" || h.m.openID != "aaaa" {
-		t.Fatalf("after k: sel=%q open=%q", h.m.sel, h.m.openID)
+	if h.m.sel != "aaaa" || h.m.openID != "bbbb" {
+		t.Fatalf("after k: sel=%q open=%q; the cursor alone should move", h.m.sel, h.m.openID)
+	}
+	h.key("enter")
+	h.drainFeed()
+	if h.m.openID != "aaaa" || h.m.focus != focusInput {
+		t.Fatalf("after enter: open=%q focus=%v", h.m.openID, h.m.focus)
 	}
 	if !strings.Contains(h.m.View(), "hi first") {
-		t.Fatal("moving the cursor did not show the agent")
+		t.Fatal("enter did not show the agent under the cursor")
+	}
+}
+
+// Leaving the sidebar with the cursor on an agent not shown puts it back
+// on the one that is, so the sidebar's keys act on what is in view.
+func TestCursorReturnsToTheOpenAgent(t *testing.T) {
+	h := newHarness(t)
+	h.drainFeed()
+	h.key("k")
+	h.key("tab")
+	if h.m.sel != "bbbb" || h.m.openID != "bbbb" {
+		t.Fatalf("after tab: sel=%q open=%q", h.m.sel, h.m.openID)
 	}
 }
 

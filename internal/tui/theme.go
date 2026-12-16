@@ -8,8 +8,8 @@ import (
 )
 
 type theme struct {
-	title, user, agent, tool, dim, ok, err, warn, working lipgloss.Style
-	selected, selectedDim, focusRule, rule, key, flashErr lipgloss.Style
+	title, user, agent, tool, dim, ok, err, warn, working             lipgloss.Style
+	selected, selectedDim, cursorEdge, focusRule, rule, key, flashErr lipgloss.Style
 }
 
 func newTheme() theme {
@@ -29,6 +29,7 @@ func newTheme() theme {
 		working:     lipgloss.NewStyle().Foreground(accent),
 		selected:    lipgloss.NewStyle().Bold(true).Foreground(c("#ffffff", "#15131f")).Background(accent),
 		selectedDim: lipgloss.NewStyle().Foreground(c("#1d1a33", "#d8d4ff")).Background(c("#e4e1fb", "#2e2a4a")),
+		cursorEdge:  lipgloss.NewStyle().Foreground(accent).Background(c("#e4e1fb", "#2e2a4a")),
 		focusRule:   lipgloss.NewStyle().Foreground(accent),
 		rule:        lipgloss.NewStyle().Foreground(c("#d0d0d8", "#3a3a46")),
 		key:         lipgloss.NewStyle().Bold(true),

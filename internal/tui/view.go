@@ -41,19 +41,30 @@ func (m *Model) renderSidebar(w int) string {
 	th := m.th
 	var b strings.Builder
 	b.WriteString(" " + th.title.Render("psps") + "\n\n")
-	// row writes one sidebar entry; the selected one is a solid bar, so its
-	// own colors are dropped.
+	// row writes one sidebar entry. What the main pane shows is a solid bar;
+	// the cursor, while the sidebar has the keys, an edge down its left on a
+	// pale bar, till Enter opens what it is on. Either drops the entry's own
+	// colors.
+	cur := m.current()
+	cursor := m.focus == focusSidebar
 	row := func(sel string, lines ...string) {
 		for _, l := range lines {
-			l = " " + truncate(l, w-2)
-			if sel == m.sel {
+			text := truncate(l, w-2)
+			switch {
+			case sel == cur:
 				st := th.selectedDim
-				if m.focus == focusSidebar {
+				if cursor {
 					st = th.selected
 				}
-				b.WriteString(st.Width(w).Render(ansi.Strip(l)) + "\n")
-			} else {
-				b.WriteString(lipgloss.NewStyle().Width(w).Render(l) + "\n")
+				edge := " "
+				if cursor && sel == m.sel {
+					edge = "▌"
+				}
+				b.WriteString(st.Width(w).Render(edge+ansi.Strip(text)) + "\n")
+			case cursor && sel == m.sel:
+				b.WriteString(th.cursorEdge.Render("▌") + th.selectedDim.Width(w-1).Render(ansi.Strip(text)) + "\n")
+			default:
+				b.WriteString(lipgloss.NewStyle().Width(w).Render(" "+text) + "\n")
 			}
 		}
 	}

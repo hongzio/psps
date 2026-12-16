@@ -426,10 +426,31 @@ func (m *Model) moveSel(delta int) tea.Cmd {
 		}
 	}
 	i = (i + delta%len(items) + len(items)) % len(items) // past either end, wrap around
-	return m.selectItem(items[i])
+	m.sel = items[i]                                     // the cursor alone: Enter opens what it is on
+	return nil
 }
 
-// selectItem moves the cursor; an agent under the cursor is shown at once.
+// current is the sidebar item the main pane shows: the open agent, or the
+// page open in its place.
+func (m *Model) current() string {
+	switch m.view {
+	case viewNewAgent:
+		return selNew
+	case viewIsolations:
+		return selIsolations
+	case viewServices:
+		return selServices
+	case viewTeam:
+		if m.teamPage != nil {
+			return teamItem + m.teamPage.team
+		}
+	case viewAgent:
+		return m.openID
+	}
+	return ""
+}
+
+// selectItem puts the cursor on sel and, if it is an agent, shows it.
 func (m *Model) selectItem(sel string) tea.Cmd {
 	m.sel = sel
 	if _, ok := m.agent(sel); ok {
@@ -842,6 +863,11 @@ func isFixed(sel string) bool {
 
 func (m *Model) setFocus(f focus) {
 	m.focus = f
+	// Away from the sidebar its cursor goes back to what is shown, so the
+	// keys that act on the selected agent never act on one merely passed.
+	if cur := m.current(); f != focusSidebar && cur != "" {
+		m.sel = cur
+	}
 	if f == focusInput {
 		m.input.Focus()
 	} else {
@@ -1002,8 +1028,11 @@ func (m *Model) handleSidebarKey(msg tea.KeyMsg) tea.Cmd {
 			m.foldedTeams[team] = !m.foldedTeams[team]
 			return nil
 		}
-		if a, ok := m.agent(m.sel); ok && a.ArchivedAt == nil {
-			m.setFocus(focusInput)
+		if a, ok := m.agent(m.sel); ok {
+			m.selectItem(a.ID)
+			if a.ArchivedAt == nil {
+				m.setFocus(focusInput)
+			}
 		}
 		return nil
 	case k.Is(msg, "delete_agent"):
