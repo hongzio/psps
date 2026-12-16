@@ -90,7 +90,7 @@ background. Every key can be rebound.
 `psps web`
 
 `/` commands, an `@` file picker and Codex `$skills` as you type. `j`/`k`
-moves between agents, and vim keys scroll the conversation.
+move a cursor between agents and Enter opens one; vim keys scroll the conversation.
 
 </td>
 <td width="33%" valign="top">

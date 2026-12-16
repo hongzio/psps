@@ -79,6 +79,7 @@ const S = {
   agents: [],
   isolations: [],
   sel: null, // agent id
+  cursor: null, // the agent j/k moved to, opened by Enter; null: none
   view: 'agent', // agent | new | isolations
   showArchived: false,
   // Lines whose archived sessions are unfolded, by line.
@@ -1212,6 +1213,7 @@ function saveDrafts() {
 }
 
 function select(id, closeDrawer = true) {
+  S.cursor = null
   if (S.unread.delete(id)) saveUnread()
   if (S.sel !== id) S.edit = null
   S.sel = id
@@ -1499,7 +1501,7 @@ function renderSidebar() {
       : a.made_by ? h('span', { class: 'mark', title: "Made by its team's lead" }, icon('corner-down-right'))
       : a.made_via ? h('span', { class: 'mark', title: `Made by agent ${maker ? shownID(maker) : a.made_via}, through the control service` }, icon('corner-down-right')) : null
     return h('button', {
-      class: 'agent' + (a.id === S.sel && S.view === 'agent' ? ' selected' : '') + (a.archived_at ? ' archived' : ''),
+      class: 'agent' + (a.id === S.sel && S.view === 'agent' ? ' selected' : '') + (a.id === S.cursor ? ' cursor' : '') + (a.archived_at ? ' archived' : ''),
       'data-line': a.line || a.id, 'data-agent': a.id, 'data-group': a.archived_at ? 'archived' : 'live', onclick: () => select(a.id),
     }, dot, nameWithAge(a, mark),
       h('span', { class: 'meta with-marks' }, h('span', { class: 'meta-text' }, meta), marks, iconPick(a)))
@@ -8789,7 +8791,7 @@ const shortcuts = [
   ['?', 'Show these shortcuts'],
   ['/', 'Write in the message box'],
   ['Esc', 'Leave the message box; out of it, stop the working agent (Enter stops, Esc keeps it)'],
-  ['j / k', 'Next / previous agent'],
+  ['j / k', 'Move to the next / previous agent; Enter opens it, Esc stays'],
   ['Ctrl+d / Ctrl+u', 'Scroll the conversation half a page down / up'],
   ['Ctrl+f / Ctrl+b', 'Scroll the conversation a page down / up'],
   ['G', 'Go to the end of the conversation'],
@@ -9275,21 +9277,22 @@ function adminRow(a) {
     h('span', { class: 'meta' }, meta))
 }
 
-// stepAgent opens the agent by from the open one in the sidebar's live list,
-// a team's agents with it where its fold shows them; past either end it
-// wraps around.
+// stepAgent moves the cursor by from where it is, or from the open agent,
+// in the sidebar's live list, a team's agents with it where its fold shows
+// them; past either end it wraps around. Enter opens the agent it is on.
 function stepAgent(by) {
   const live = document.querySelector('#sidebar .sortable:first-of-type')
   const rows = live ? [...live.querySelectorAll(':scope > .agent, :scope > .team .agent')] : []
   if (!rows.length) return
   const ids = rows.map((r) => S.agents.find((a) => !a.archived_at && (a.line || a.id) === r.dataset.line)?.id)
-  const at = ids.indexOf(S.view === 'agent' ? S.sel : null)
+  const at = ids.indexOf(S.cursor ?? (S.view === 'agent' ? S.sel : null))
   const next = ids[at < 0 ? (by > 0 ? 0 : ids.length - 1) : (at + by + ids.length) % ids.length]
   if (!next) return
   const line = rows[ids.indexOf(next)].dataset.line
-  select(next)
-  // select draws the sidebar anew: the row to bring into view is the new
-  // one, the old having left the page.
+  S.cursor = next
+  renderSidebar()
+  // The sidebar is drawn anew: the row to bring into view is the new one,
+  // the old having left the page.
   document.querySelector(`#sidebar .sortable:first-of-type .agent[data-line="${CSS.escape(line)}"]`)?.scrollIntoView({ block: 'nearest' })
 }
 
@@ -9300,9 +9303,21 @@ document.addEventListener('click', (e) => { if (S.iconFor && !e.target.closest?.
 document.addEventListener('scroll', () => { if (S.iconFor) placeIconPick() }, true)
 addEventListener('resize', () => { if (S.iconFor) placeIconPick() })
 
+// openCursor opens the agent under the cursor and, if it is live, puts the
+// keys in its message box.
+function openCursor() {
+  const a = agentById(S.cursor)
+  S.cursor = null
+  if (!a) { renderSidebar(); return }
+  select(a.id)
+  if (!a.archived_at) requestAnimationFrame(() => document.querySelector('.composer textarea:not(:disabled)')?.focus())
+}
+
 let goPending = 0
 document.addEventListener('keydown', (e) => {
   const t = e.target
+  // Esc puts away the cursor j/k moved before it does anything else.
+  if (e.key === 'Escape' && !e.isComposing && S.cursor && !document.querySelector('dialog[open]')) { e.preventDefault(); S.cursor = null; renderSidebar(); return }
   if (e.key === 'Escape' && !e.isComposing && closeIconPick(true)) { e.preventDefault(); return }
   if (e.key === 'Escape' && !e.isComposing && closeTasks()) { e.preventDefault(); return }
   if (e.key === 'Escape' && !e.isComposing && S.pick && !document.querySelector('dialog[open]')) { e.preventDefault(); stopPicking(); return }
@@ -9321,6 +9336,7 @@ document.addEventListener('keydown', (e) => {
     if (by) { e.preventDefault(); box.scrollBy({ top: by * box.clientHeight }) }
     return
   }
+  if (e.key === 'Enter' && S.cursor && !e.shiftKey && (t === document.body || t.closest?.('#sidebar'))) { e.preventDefault(); openCursor(); return }
   const a = S.view === 'agent' ? agentById(S.sel) : null
   // A question the open agent waits on answers to the numbers and Enter.
   const asking = a && [...document.querySelectorAll('#convo .approval.asking')].find((c) => c.keys)

@@ -222,6 +222,9 @@ body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none
 }
 .agent:hover { background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
 .agent.selected { background: var(--accent-soft); }
+/* The cursor j/k move: an edge down the left, till Enter opens its agent. */
+.agent.cursor { box-shadow: inset 3px 0 0 var(--accent); }
+.agent.cursor:not(.selected) { background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
 .agent .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .agent .meta { grid-column: 2; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent .meta .problem { color: var(--warn); }
@@ -2070,6 +2073,7 @@ a.kb-key:hover { color: var(--accent); }
 :root[data-theme="textmode"] .master-item.on :is(.item-sub, .item-side, .label, .state, .dot) { color: var(--accent-text); }
 :root[data-theme="textmode"] .agent.admin-row.selected { background: var(--warn); color: var(--tm-ink); box-shadow: none; }
 :root[data-theme="textmode"] .agent.admin-row.selected :is(.meta, .admin-icon, .dot) { color: var(--tm-ink); }
+:root[data-theme="textmode"] .agent.cursor.selected { box-shadow: inset 3px 0 0 var(--accent-text); }
 :root[data-theme="textmode"] .complete-item.active, :root[data-theme="textmode"] .dropdown-option.active { background: var(--accent); color: var(--accent-text); }
 :root[data-theme="textmode"] .complete-item.active :is(.ci-name, .ci-hint, .ci-desc, .ci-tag) { color: inherit; }
 :root[data-theme="textmode"] .dropdown-option[aria-selected="true"]:not(.active) { color: var(--hi); }
