@@ -1420,3 +1420,43 @@ func TestTasksPageShowsATasksOutput(t *testing.T) {
 		t.Fatal("esc leaves the page open")
 	}
 }
+
+// With more agents than the sidebar has lines, it scrolls to keep the
+// cursor, and on landing the open agent, in sight.
+func TestSidebarScrollsToTheCursor(t *testing.T) {
+	h := newHarness(t)
+	var as []api.Agent
+	for i := range 40 {
+		as = append(as, agent(fmt.Sprintf("id%02d", i), fmt.Sprintf("agent-%02d", i), event.StatusIdle, i+10))
+	}
+	h.send(tea.WindowSizeMsg{Width: 120, Height: 20})
+	h.send(agentsMsg{agents: as})
+	h.drainFeed()
+	inSight := func(what string) {
+		t.Helper()
+		var side strings.Builder
+		for _, l := range strings.Split(h.m.View(), "\n") {
+			left, _, _ := strings.Cut(l, "│")
+			side.WriteString(left + "\n")
+		}
+		a, ok := h.m.agent(h.m.sel)
+		if !ok || !strings.Contains(side.String(), title(a)) {
+			t.Fatalf("%s: %q not in the sidebar:\n%s", what, h.m.sel, side.String())
+		}
+	}
+	h.key("esc")
+	h.m.setFocus(focusSidebar)
+	inSight("landing")
+	for i := range 45 {
+		h.key("j")
+		if _, ok := h.m.agent(h.m.sel); ok {
+			inSight(fmt.Sprintf("j %d", i))
+		}
+	}
+	for i := range 45 {
+		h.key("k")
+		if _, ok := h.m.agent(h.m.sel); ok {
+			inSight(fmt.Sprintf("k %d", i))
+		}
+	}
+}

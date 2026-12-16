@@ -30,24 +30,39 @@ func (m *Model) View() string {
 	}
 	div := divStyle.Render(strings.TrimSuffix(strings.Repeat("│\n", h), "\n"))
 	body := lipgloss.JoinHorizontal(lipgloss.Top,
-		box(sw).Render(m.renderSidebar(sw)), div, box(mw).Render(m.renderMain(mw, h)))
+		box(sw).Render(m.renderSidebar(sw, h)), div, box(mw).Render(m.renderMain(mw, h)))
 	return body + "\n" + m.renderStatus()
 }
 
 // truncate cuts to w display cells, keeping styles intact.
 func truncate(s string, w int) string { return ansi.Truncate(s, max(w, 1), "…") }
 
-func (m *Model) renderSidebar(w int) string {
+// renderSidebar draws the sidebar h lines high, scrolled so the cursor
+// while it has the keys, otherwise what the main pane shows, is in sight.
+func (m *Model) renderSidebar(w, h int) string {
 	th := m.th
 	var b strings.Builder
-	b.WriteString(" " + th.title.Render("psps") + "\n\n")
+	n := 0 // lines written
+	blank := func() { b.WriteString("\n"); n++ }
+	b.WriteString(" " + th.title.Render("psps") + "\n")
+	n++
+	blank()
 	// row writes one sidebar entry. What the main pane shows is a solid bar;
 	// the cursor, while the sidebar has the keys, an edge down its left on a
 	// pale bar, till Enter opens what it is on. Either drops the entry's own
 	// colors.
 	cur := m.current()
 	cursor := m.focus == focusSidebar
+	target := cur
+	if cursor {
+		target = m.sel
+	}
+	top, bottom := -1, -1 // the target's lines
 	row := func(sel string, lines ...string) {
+		if sel == target {
+			top, bottom = n, n+len(lines)-1
+		}
+		n += len(lines)
 		for _, l := range lines {
 			text := truncate(l, w-2)
 			switch {
@@ -69,7 +84,7 @@ func (m *Model) renderSidebar(w int) string {
 		}
 	}
 	row(selNew, "+ New agent")
-	b.WriteString("\n")
+	blank()
 	archived := 0
 	for _, a := range m.agents {
 		if a.ArchivedAt != nil {
@@ -147,7 +162,7 @@ func (m *Model) renderSidebar(w int) string {
 			}
 		}
 	}
-	b.WriteString("\n")
+	blank()
 	arrow := "▸"
 	if m.showArchived {
 		arrow = "▾"
@@ -173,10 +188,26 @@ func (m *Model) renderSidebar(w int) string {
 			}
 		}
 	}
-	b.WriteString("\n")
+	blank()
 	row(selIsolations, "⚙ Isolations")
 	row(selServices, "⚿ Services")
-	return b.String()
+	return m.scrollSidebar(strings.TrimSuffix(b.String(), "\n"), h, top, bottom)
+}
+
+// scrollSidebar keeps the sidebar where it was unless the lines from top to
+// bottom would leave sight, then moves it just enough to bring them back.
+func (m *Model) scrollSidebar(s string, h, top, bottom int) string {
+	lines := strings.Split(s, "\n")
+	if top >= 0 && h > 0 {
+		if bottom >= m.sideTop+h {
+			m.sideTop = bottom - h + 1
+		}
+		if top < m.sideTop {
+			m.sideTop = top
+		}
+	}
+	m.sideTop = max(min(m.sideTop, len(lines)-h), 0)
+	return strings.Join(lines[m.sideTop:min(m.sideTop+h, len(lines))], "\n")
 }
 
 // lookRank is how much an agent wants a look, the most first: asking,

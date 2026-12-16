@@ -118,6 +118,7 @@ type Model struct {
 	th   theme
 
 	width, height int
+	sideTop       int // the sidebar's first line in sight
 	agents        []api.Agent
 	isolations    []api.Isolation
 	sel           string // selNew, selArchived, selIsolations, a lineItem, a teamItem or an agent id
