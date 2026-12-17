@@ -50,7 +50,10 @@ type runtime struct {
 	caughtUp bool
 	starting bool
 	stopping bool
-	problem  string
+	// stopGen counts the processes replaceLocked asked to end, so the KILL
+	// that follows one TERM is never for a later process.
+	stopGen int
+	problem string
 	// restartWhenIdle replaces the process at the next idle moment with
 	// nothing in the background (envRestartDue), so a changed isolation
 	// environment, or Claude's changed options, reach it.
@@ -550,12 +553,10 @@ func (r *runtime) kickLocked() {
 			}
 		}
 		if st = r.drv.State(); (st.Restart || r.envRestartDue(st)) && !st.Busy && !r.stopping {
-			r.stopping, r.restartWhenIdle = true, false
 			if st.Background > 0 {
 				r.m.log.Printf("agent %s: replacing its process ends %d task(s) it ran in the background", r.agent.ID, st.Background)
 			}
-			client, id := r.client, r.agent.ID
-			go client.Signal(r.ctx, id, "TERM")
+			r.replaceLocked()
 		}
 		return
 	}
@@ -798,11 +799,47 @@ func (r *runtime) reload() error {
 		r.kickLocked()
 		return nil
 	}
-	r.stopping, r.restartWhenIdle = true, false
 	r.m.log.Printf("agent %s: reloading its process", r.agent.ID)
-	client, id := r.client, r.agent.ID
-	go client.Signal(r.ctx, id, "TERM")
+	r.replaceLocked()
 	return nil
+}
+
+// stopGrace is how long a process asked to end (TERM) has before it is
+// made to (KILL).
+var stopGrace = 30 * time.Second
+
+// replaceLocked ends the running process for the next one to take its
+// place. Until it has ended, what is queued waits (kickLocked holds the
+// driver), so a process that outlives TERM would hold the agent's messages
+// for good: one still there after stopGrace is killed.
+func (r *runtime) replaceLocked() {
+	r.stopping, r.restartWhenIdle = true, false
+	r.stopGen++
+	gen, client, id := r.stopGen, r.client, r.agent.ID
+	go r.endProcess(gen, func(sig string) error { return client.Signal(r.ctx, id, sig) })
+}
+
+// endProcess sends TERM, then KILL if the process replaceLocked asked to
+// end (gen) is still running after stopGrace.
+func (r *runtime) endProcess(gen int, signal func(sig string) error) {
+	if err := signal("TERM"); err != nil {
+		r.m.log.Printf("agent %s: TERM: %v", r.agent.ID, err)
+	}
+	select {
+	case <-time.After(stopGrace):
+	case <-r.ctx.Done():
+		return
+	}
+	r.mu.Lock()
+	still := r.stopping && r.stopGen == gen && r.drv.State().Alive
+	r.mu.Unlock()
+	if !still {
+		return
+	}
+	r.m.log.Printf("agent %s: its process outlived TERM by %s: killing it", r.agent.ID, stopGrace)
+	if err := signal("KILL"); err != nil {
+		r.m.log.Printf("agent %s: KILL: %v", r.agent.ID, err)
+	}
 }
 
 func (r *runtime) setOptions(o driver.Options) {

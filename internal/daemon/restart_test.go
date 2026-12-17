@@ -1,7 +1,12 @@
 package daemon
 
 import (
+	"context"
+	"io"
+	"log"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/event"
@@ -87,6 +92,34 @@ func TestAReloadWaitsForAnIdleProcessWithNothingInTheBackground(t *testing.T) {
 		r := &runtime{caughtUp: true, att: &shim.Attachment{}, drv: stateDriver{st: c.st}}
 		if err := r.reload(); err == nil || r.stopping || r.relaunch {
 			t.Fatalf("%s: reloaded (%v)", c.why, err)
+		}
+	}
+}
+
+// A process asked to end that is still running after stopGrace is killed,
+// and only that one: not one that ended, nor a later one asked to end.
+func TestAProcessThatOutlivesTERMIsKilled(t *testing.T) {
+	defer func(g time.Duration) { stopGrace = g }(stopGrace)
+	stopGrace = time.Millisecond
+	for _, c := range []struct {
+		why   string
+		after func(r *runtime)
+		alive bool
+		want  []string
+	}{
+		{"still running", func(*runtime) {}, true, []string{"TERM", "KILL"}},
+		{"ended", func(r *runtime) { r.stopping = false }, false, []string{"TERM"}},
+		{"replaced again", func(r *runtime) { r.stopGen++ }, true, []string{"TERM"}},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		r := &runtime{m: &Manager{log: log.New(io.Discard, "", 0)}, ctx: ctx, drv: stateDriver{st: driver.State{Alive: c.alive}}}
+		r.stopping, r.stopGen = true, 1
+		c.after(r)
+		var sent []string
+		r.endProcess(1, func(sig string) error { sent = append(sent, sig); return nil })
+		cancel()
+		if !slices.Equal(sent, c.want) {
+			t.Fatalf("%s: sent %v, want %v", c.why, sent, c.want)
 		}
 	}
 }
