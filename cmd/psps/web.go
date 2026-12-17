@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -62,6 +63,9 @@ func webCmd(p paths.Paths, args []string) error {
 		fmt.Printf("\nFrom your phone, over Tailscale (HTTPS, tailnet devices only):\n")
 		fmt.Printf("  once:  tailscale serve --bg %s\n", port)
 		fmt.Printf("  then:  https://%s/login?token=%s\n", host, url.QueryEscape(tok))
+		if _, err := os.Stat(p.WebTOTP()); err == nil {
+			fmt.Printf("    or:  https://%s/ and a code from your authenticator app\n", host)
+		}
 		fmt.Println("  undo:  tailscale serve --https=443 off   (see `tailscale serve status`)")
 	}
 	return nil

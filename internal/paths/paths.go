@@ -72,3 +72,7 @@ func (p Paths) Settings() string { return filepath.Join(p.Config, "config.toml")
 // WebToken signs browsers in to the web UI. Anyone holding it controls the
 // agents, so it lives with the socket, readable by the user only.
 func (p Paths) WebToken() string { return filepath.Join(p.State, "web-token") }
+
+// WebTOTP holds the authenticator app set up in the web's Settings, whose
+// codes sign a browser in as the token does. Removing it ends that.
+func (p Paths) WebTOTP() string { return filepath.Join(p.State, "web-totp") }

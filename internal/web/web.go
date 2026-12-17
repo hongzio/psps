@@ -2,7 +2,8 @@
 // token, for the daemon's TCP listener. The listener is loopback-only;
 // reaching it from a phone is `tailscale serve`'s job, which brings HTTPS and
 // the tailnet's own access control. The token is what stands between the
-// API and anything else that can reach the port.
+// API and anything else that can reach the port; once one is set up in
+// Settings, an authenticator app's code signs a browser in as well.
 package web
 
 import (
@@ -12,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -27,7 +29,7 @@ var static embed.FS
 
 const (
 	// SessionCookie begins the name of every daemon's session cookie, which
-	// holds its web token. A browser keeps cookies by host, not port, so
+	// holds a session signed with its web token. A browser keeps cookies by host, not port, so
 	// each daemon names its own for the port the browser reaches it on
 	// (CookieName): under one name, two daemons on one Mac would sign each
 	// other's browser out. A browser sends them all to every port of the
@@ -44,10 +46,16 @@ const (
 )
 
 // Server is the browser-facing handler. TokenFile is read again when it
-// changes, so rotating the token takes effect without a restart.
+// changes, so rotating the token takes effect without a restart; so is
+// TOTPFile.
 type Server struct {
 	API       http.Handler
 	TokenFile string
+	// TOTPFile holds the authenticator app set up in Settings, whose codes
+	// sign a browser in as the token does. Empty means codes never do.
+	TOTPFile string
+	// Logf, when set, notes sign-ins with a code and wrong codes.
+	Logf func(format string, args ...any)
 	// Hosts are extra Host header names to accept besides loopback names and
 	// *.ts.net (what `tailscale serve` forwards).
 	Hosts []string
@@ -56,9 +64,17 @@ type Server struct {
 	// listens on. Empty means SessionCookie.
 	Cookie string
 
+	now func() time.Time // the clock, for tests
+
 	mu      sync.Mutex
 	token   string
 	modTime time.Time
+	auth    *authenticator
+	authMod time.Time
+	// usedStep is the period of the last code that signed in: a code is
+	// good once (RFC 6238 5.2).
+	usedStep int64
+	limit    codeLimit
 }
 
 // EnsureToken creates the token file unless it exists and returns the token.
@@ -137,8 +153,14 @@ func (s *Server) Handler() http.Handler {
 	// A page asks whether it is still signed in when its change stream ends:
 	// an EventSource never says it was refused.
 	mux.Handle("GET /v1/session", s.requireAuth(http.HandlerFunc(signedIn)))
+	// The sign-in page asks which ways in there are.
+	mux.HandleFunc("GET /v1/session/methods", s.methods)
 	mux.HandleFunc("POST /v1/session", s.session)
 	mux.HandleFunc("DELETE /v1/session", s.logout)
+	mux.Handle("GET /v1/web/totp", s.requireAuth(http.HandlerFunc(s.totpStatus)))
+	mux.Handle("POST /v1/web/totp/new", s.requireAuth(http.HandlerFunc(s.totpNew)))
+	mux.Handle("PUT /v1/web/totp", s.requireAuth(http.HandlerFunc(s.totpSet)))
+	mux.Handle("DELETE /v1/web/totp", s.requireAuth(http.HandlerFunc(s.totpRemove)))
 	mux.Handle("/v1/", s.requireAuth(s.API))
 	return s.checkHost(secure(mux))
 }
@@ -190,17 +212,23 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) authorized(r *http.Request) (ok, bearer bool) {
+// authorized says how r's client signed in, if it did: a bearer always
+// with the token itself, a browser with its session cookie.
+func (s *Server) authorized(r *http.Request) (by how, ok, bearer bool) {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return s.valid(strings.TrimPrefix(h, "Bearer ")), true
+		return byToken, s.valid(strings.TrimPrefix(h, "Bearer ")), true
 	}
 	c, err := r.Cookie(s.cookieName(r))
-	return err == nil && s.valid(c.Value), false
+	if err != nil {
+		return "", false, false
+	}
+	by, ok = s.sessionOf(c.Value)
+	return by, ok, false
 }
 
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ok, bearer := s.authorized(r)
+		by, ok, bearer := s.authorized(r)
 		if !ok {
 			jsonError(w, http.StatusUnauthorized, "sign in with the link from `psps web`")
 			return
@@ -212,9 +240,9 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			return
 		}
 		if !bearer {
-			s.setCookie(w, r, s.currentToken(), sessionAge)
+			s.setCookie(w, r, s.issue(by), sessionAge)
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, withHow(r, by))
 	})
 }
 
@@ -233,7 +261,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this sign-in link is not valid any more; run `psps web` for a new one", http.StatusUnauthorized)
 		return
 	}
-	s.setCookie(w, r, s.currentToken(), sessionAge)
+	s.setCookie(w, r, s.issue(byToken), sessionAge)
 	http.Redirect(w, r, localPath(r.URL.Query().Get("next")), http.StatusSeeOther)
 }
 
@@ -246,16 +274,28 @@ func localPath(next string) string {
 	return next
 }
 
+// session signs a browser in with the token or an authenticator's code.
+// It wants the CSRF header too: a page of another site could otherwise
+// post codes from a visitor's browser and use up code sign-in's tries.
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(csrfHeader) != "1" {
+		jsonError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
+		return
+	}
 	var req struct {
 		Token string `json:"token"`
+		Code  string `json:"code"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+	if req.Token == "" && req.Code != "" {
+		s.signInWithCode(w, r, req.Code)
+		return
+	}
 	if !s.valid(strings.TrimSpace(req.Token)) {
 		jsonError(w, http.StatusUnauthorized, "that token is not valid")
 		return
 	}
-	s.setCookie(w, r, s.currentToken(), sessionAge)
+	s.setCookie(w, r, s.issue(byToken), sessionAge)
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"ok":true}`))
 }

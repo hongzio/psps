@@ -6602,23 +6602,91 @@ function exposeForm(i, s, x) {
       h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
 }
 
+// loginView asks for a code from the authenticator app when one is set up
+// (Settings), and otherwise for the token, which is always a click away.
 function loginView() {
-  const tok = h('input', { type: 'password', placeholder: 'token', autocomplete: 'off' })
-  const err = h('p', { class: 'form-error' })
-  const go = async () => {
-    const res = await fetch('/v1/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: tok.value }) })
-    if (!res.ok) { err.textContent = 'That token is not valid.'; return }
+  const err = h('p', { class: 'form-error', role: 'alert' })
+  const body = h('div')
+  const box = h('div', { class: 'login' }, h('h2', null, 'Sign in to psps'), body)
+  let totp = false
+  const post = async (cred) => {
+    err.textContent = ''
+    let res
+    try {
+      res = await fetch('/v1/session', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Psps-Request': '1' }, body: JSON.stringify(cred),
+      })
+    } catch {
+      err.textContent = "Can't reach psps."
+      return false
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      err.textContent = cred.code ? data.error || 'That code is not right.' : 'That token is not valid.'
+      return false
+    }
     S.authed = true
     render()
     guarded(refreshAgents)
+    return true
   }
-  tok.addEventListener('keydown', (e) => { if (e.key === 'Enter') go() })
-  return h('div', { class: 'login' },
-    h('h2', null, 'Sign in to psps'),
-    h('p', { class: 'note' }, 'Run ', h('code', null, 'psps web'), ' on the Mac: it opens a signed-in link, and prints one for your phone.'),
-    h('div', { class: 'field' }, h('label', null, 'Or paste the token'), tok),
-    err,
-    h('button', { class: 'btn primary', onclick: go }, 'Sign in'))
+  const viaPsps = () => h('p', { class: 'note' }, 'Run ', h('code', null, 'psps web'), ' on the Mac: it opens a signed-in link, and prints one for your phone.')
+  const codeForm = () => {
+    const code = codeInput('login-code')
+    let busy = false
+    const go = async () => {
+      const v = code.value.replace(/\D/g, '')
+      if (busy || v.length !== 6) { if (!busy) err.textContent = 'The code is 6 digits.'; return }
+      busy = true
+      code.disabled = true
+      if (!await post({ code: v })) {
+        code.disabled = false
+        code.value = ''
+        code.focus()
+      }
+      busy = false
+    }
+    // An app's autofill, or the sixth digit typed, signs in.
+    code.addEventListener('input', () => { if (code.value.replace(/\D/g, '').length === 6) go() })
+    code.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) go() })
+    body.replaceChildren(
+      h('div', { class: 'field' }, h('label', { for: 'login-code' }, 'Code from your authenticator app'), code),
+      err,
+      h('div', { class: 'login-actions' },
+        h('button', { class: 'btn primary', onclick: go }, 'Sign in'),
+        h('button', { class: 'btn ghost', onclick: () => tokenForm() }, 'Use the token instead')))
+    code.focus()
+  }
+  let typed = false
+  const tokenForm = () => {
+    err.textContent = ''
+    const tok = h('input', { type: 'password', placeholder: 'token', autocomplete: 'off', oninput: () => { typed = true } })
+    const go = () => post({ token: tok.value })
+    tok.addEventListener('keydown', (e) => { if (e.key === 'Enter') go() })
+    body.replaceChildren(
+      viaPsps(),
+      h('div', { class: 'field' }, h('label', null, 'Or paste the token'), tok),
+      err,
+      h('div', { class: 'login-actions' },
+        h('button', { class: 'btn primary', onclick: go }, 'Sign in'),
+        totp ? h('button', { class: 'btn ghost', onclick: () => { err.textContent = ''; codeForm() } }, 'Use a code instead') : null))
+  }
+  tokenForm()
+  fetch('/v1/session/methods', { credentials: 'same-origin' }).then((r) => r.json()).then((m) => {
+    totp = !!m.totp
+    if (totp && box.isConnected && !typed) codeForm()
+  }).catch(() => {})
+  return box
+}
+
+// codeInput is a field for a 6-digit code from an authenticator app: the
+// phone's number pad, and the code the phone's own password manager offers.
+function codeInput(id) {
+  return h('input', {
+    id, class: 'code-input', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '7',
+    autocomplete: 'one-time-code', placeholder: '123456', spellcheck: 'false',
+  })
 }
 
 // ---- Claude & Codex: each isolation's agent CLIs and where their
@@ -8891,8 +8959,121 @@ function openSettings() {
       h('hr', { class: 'settings-rule' }),
       adminSetting(),
       h('hr', { class: 'settings-rule' }),
+      totpSetting(),
+      h('hr', { class: 'settings-rule' }),
       cleanupSetting()),
   })
+}
+
+// totpSetting is Settings' part that sets up an authenticator app, whose
+// 6-digit codes sign a browser in as the token does. The daemon makes the
+// secret and keeps it only once a code from the app matches it, so a bad
+// scan locks no one out. Replacing or removing it signs out the browsers
+// its codes signed in (one that replaces it stays).
+function totpSetting() {
+  const sw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': 'Authenticator app', disabled: true })
+  const detail = h('div', { class: 'admin-detail', hidden: true })
+  const box = h('div', { class: 'admin-setting' },
+    h('div', { class: 'setting admin-head' },
+      h('div', { class: 'admin-text' },
+        h('div', { class: 'setting-name' }, 'Authenticator app'),
+        h('div', { class: 'note' }, 'Sign in with a 6-digit code instead of the token: handy on a phone.')),
+      sw),
+    detail)
+  let cur = null // { enabled, created, by }
+  let setup = null // { secret, uri, qr, account } while one is being set up
+  const closeSettings = () => box.closest('dialog')?.close('cancel')
+  const failed = (e) => {
+    if (e instanceof Unauthorized) { closeSettings(); S.authed = false; render(); return }
+    toast(e.message, true)
+  }
+  const start = async () => {
+    try { setup = await api('POST', '/v1/web/totp/new') } catch (e) { failed(e); return }
+    draw()
+  }
+  const draw = () => {
+    sw.disabled = !cur
+    const on = !!cur?.enabled
+    sw.classList.toggle('on', on || !!setup)
+    sw.setAttribute('aria-checked', String(on || !!setup))
+    detail.hidden = !on && !setup
+    if (setup) return drawSetup()
+    if (!on) return detail.replaceChildren()
+    const since = cur.created ? new Date(cur.created).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : null
+    detail.replaceChildren(
+      h('dl', { class: 'admin-card' },
+        h('dt', null, 'Set up'), h('dd', null, since || 'yes'),
+        h('dt', null, 'This browser'), h('dd', null, cur.by === 'code' ? 'signed in with a code' : 'signed in with the token')),
+      h('div', { class: 'admin-actions' },
+        h('button', { type: 'button', class: 'btn small', onclick: (e) => { e.preventDefault(); start() } }, 'Replace…')),
+      h('p', { class: 'note' }, 'Five wrong codes in a row lock code sign-in for a while; the token always works.'))
+  }
+  const drawSetup = () => {
+    const code = codeInput('totp-code')
+    code.classList.add('dialog-input')
+    const err = h('p', { class: 'form-error', role: 'alert', hidden: true })
+    const ok = h('button', { type: 'button', class: 'btn small primary' }, cur.enabled ? 'Replace' : 'Turn on')
+    const cancel = h('button', { type: 'button', class: 'btn small' }, 'Cancel')
+    const say = (msg) => { err.textContent = msg; err.hidden = !msg }
+    const submit = async () => {
+      const v = code.value.replace(/\D/g, '')
+      if (v.length !== 6) { say('Enter the 6-digit code the app shows for psps.'); return }
+      ok.disabled = true
+      try {
+        const was = cur.enabled
+        cur = await api('PUT', '/v1/web/totp', { secret: setup.secret, code: v })
+        setup = null
+        toast(was ? 'Authenticator replaced' : 'Authenticator is on: codes sign in')
+        draw()
+      } catch (e) {
+        if (e instanceof Unauthorized) return failed(e)
+        say(e.message)
+        ok.disabled = false
+      }
+    }
+    // In Settings' form, Enter would close the dialog.
+    code.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit() } })
+    code.addEventListener('input', () => say(''))
+    ok.addEventListener('click', (e) => { e.preventDefault(); submit() })
+    cancel.addEventListener('click', (e) => { e.preventDefault(); setup = null; draw() })
+    const secret = setup.secret.match(/.{1,4}/g).join(' ')
+    detail.replaceChildren(
+      h('div', { class: 'totp-setup' },
+        h('img', { class: 'totp-qr', src: setup.qr, alt: 'QR code to scan with an authenticator app' }),
+        h('div', { class: 'totp-key' },
+          h('p', { class: 'note' }, 'Scan it with an authenticator app (1Password, Google Authenticator, the iPhone’s Passwords…), or enter this key:'),
+          h('code', { class: 'totp-secret' }, secret),
+          h('a', { class: 'note', href: setup.uri }, 'Add to an app on this device'))),
+      h('label', { class: 'autocompact-when', for: 'totp-code' }, h('span', null, 'Then the code it shows'), code),
+      err,
+      h('div', { class: 'admin-actions' }, ok, cancel),
+      ...(cur.enabled ? [h('p', { class: 'note' }, 'Replacing signs out the browsers the old app’s codes signed in' + (cur.by === 'code' ? ', but not this one.' : '.'))] : []))
+    if (!coarse) code.focus()
+  }
+  sw.addEventListener('click', async (e) => {
+    e.preventDefault()
+    if (!cur) return
+    if (setup) { setup = null; draw(); return }
+    if (!cur.enabled) { start(); return }
+    closeSettings()
+    const self = cur.by === 'code'
+    if (!await ask({
+      title: 'Turn the authenticator off?',
+      body: 'Codes stop signing in, and every browser that signed in with one is signed out' + (self ? ', this one too' : '') + '. The token still works.',
+      ok: 'Turn off', danger: true,
+    })) return
+    await guarded(async () => {
+      await api('DELETE', '/v1/web/totp')
+      if (self) { S.authed = false; render(); return }
+      toast('Authenticator is off')
+    })
+  })
+  api('GET', '/v1/web/totp').then((v) => { cur = v; draw() }).catch((e) => {
+    if (e instanceof Unauthorized) return failed(e)
+    detail.hidden = false
+    detail.replaceChildren(h('p', { class: 'form-error' }, "Can't read the authenticator setting from the daemon."))
+  })
+  return box
 }
 
 // cleanupSetting is Settings' part that deletes, in one go, the agents

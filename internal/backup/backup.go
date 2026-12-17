@@ -1,6 +1,7 @@
 // Package backup saves what psps keeps on the Mac to one file and puts it
 // back: the store, the settings, the credentials and skills, and the state
-// worth keeping (the web UI's token, a bastion's known hosts). It leaves out
+// worth keeping (the web UI's token and authenticator, a bastion's known
+// hosts). It leaves out
 // what a daemon makes again (its socket, locks and log), and the
 // isolations' volumes, which live with container, not with psps.
 //

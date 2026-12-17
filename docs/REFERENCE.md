@@ -26,7 +26,7 @@ for it. Before
 
 `psps backup FILE` saves what psps keeps on the Mac to one file: a snapshot
 of the store (taken while the daemon runs), `config.toml`, the credentials
-and their key, your skills, the web token and a bastion's known hosts. It leaves out the
+and their key, your skills, the web token and authenticator and a bastion's known hosts. It leaves out the
 daemon's socket, locks and log, and the isolations' volumes, which container
 keeps whatever happens to psps. The file holds the credentials, so it is
 the owner's alone (0600). `psps restore FILE` puts it back with no daemon
@@ -180,7 +180,16 @@ team's name opens its dialog: its name, its lead and the terms (see Teams),
 and, once it has a lead, how the run goes, with Run eval now and, when psps
 stopped it, Resume. The daemon serves it on loopback only, and
 every API call needs the token `psps web` signs you in with (`--rotate`
-issues a new one and signs every browser out). A browser stays signed in
+issues a new one and signs every browser out). Settings → Authenticator app
+sets up an authenticator app (1Password, Google Authenticator, the iPhone's
+Passwords…) by its QR code; once a code from it confirms the setup, the
+sign-in page asks for a 6-digit code instead, the token a click away. Five
+wrong codes in a row lock code sign-in for 30 seconds, and each one after
+for twice as long, up to an hour, until a day passes without one; the token
+works throughout, and the daemon log notes every wrong code. Replacing or
+turning off the app signs out the browsers its codes signed in (deleting
+`~/.local/state/psps/web-totp` does the same). A browser's cookie is a
+session signed with the token, never the token itself, and stays signed in
 until 30 days pass without it using the UI. To use it from a phone,
 expose it to your tailnet yourself — `psps web` prints the exact
 `tailscale serve` command and the phone link — so Tailscale provides the

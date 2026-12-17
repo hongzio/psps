@@ -56,17 +56,23 @@ func TestLoginLinkSetsAStrictCookie(t *testing.T) {
 		t.Fatalf("login: %d %v", w.Code, w.Header())
 	}
 	c := w.Result().Cookies()[0]
-	if c.Name != "psps_session_4376" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Value != tok {
+	// The cookie is a session signed with the token, not the token.
+	if c.Name != "psps_session_4376" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || !strings.HasPrefix(c.Value, "v1.token.") || strings.Contains(c.Value, tok) {
 		t.Fatalf("cookie = %+v", c)
 	}
-	withCookie := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: s.Cookie, Value: tok}) }
+	session := c.Value
+	withCookie := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: s.Cookie, Value: session}) }
 	w = do(h, "GET", "/v1/agents", withCookie)
 	if w.Body.String() != "api GET" {
 		t.Fatalf("cookie GET: %d", w.Code)
 	}
 	// Using the session starts its 30 days again.
-	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != s.Cookie || c[0].Value != tok || c[0].MaxAge != sessionAge || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
+	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != s.Cookie || !strings.HasPrefix(c[0].Value, "v1.token.") || c[0].MaxAge != sessionAge || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
 		t.Fatalf("cookie GET set %+v", c)
+	}
+	// A session cookie is no bearer.
+	if w := do(h, "GET", "/v1/agents", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+session) }); w.Code != http.StatusUnauthorized {
+		t.Fatalf("session as bearer: %d", w.Code)
 	}
 	// A bearer client has no cookie to extend, and a refused one gets none.
 	if w := do(h, "GET", "/v1/agents", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }); len(w.Result().Cookies()) != 0 {
