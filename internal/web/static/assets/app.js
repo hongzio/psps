@@ -165,7 +165,10 @@ const S = {
   // add is the page that installs more, runOpen the run unfolded in a
   // service's runs, runForm an env's form that runs an action.
   custom: [],
-  customRuns: [],
+  // A service's latest runs, as many as runsShown says (kept from visit
+  // to visit); runList is those of the installed service shown.
+  runsShown: (() => { try { const n = Number(localStorage.getItem('psps.runsShown')); return [10, 20, 50, 100].includes(n) ? n : 10 } catch { return 10 } })(),
+  runList: null,
   // The sources kept to install from, and what each was found to have.
   customSources: [],
   sourceScans: {},
@@ -5981,7 +5984,7 @@ function serviceDetail(s) {
         envs.length ? envs.map((e) => envCard(s, e)) : h('p', { class: 'note' }, 'None yet: an isolation turns this service on with one.'))
       : s.broken ? null : h('p', { class: 'note' }, 'Nothing to define: turn it on for an isolation.'),
     s.custom && !s.broken ? block('Actions', customActions(c)) : null,
-    s.custom && !s.broken ? block('Latest runs', customRuns(s)) : null,
+    s.custom && !s.broken ? block(null, runsHead(s), customRuns(s)) : null,
     s.custom ? block('Package', customPackage(s, c)) : null,
     s.broken ? null : block('In isolations', serviceUse(s)),
   ]
@@ -6223,14 +6226,13 @@ function serviceList() {
 
 async function refreshCustom() {
   try {
-    const [custom, runs, sources] = await Promise.all([api('GET', '/v1/custom'), api('GET', '/v1/custom/runs?limit=50'), api('GET', '/v1/custom/sources')])
+    const [custom, sources] = await Promise.all([api('GET', '/v1/custom'), api('GET', '/v1/custom/sources')])
     S.custom = custom || []
-    S.customRuns = runs || []
     S.customSources = sources || []
+    if (S.view === 'services' && S.runList && S.runList.service === S.svcSel) await loadRuns(S.runList.service, 'no')
   } catch (x) {
     if (x instanceof Unauthorized) throw x
     S.custom = []
-    S.customRuns = []
     S.customSources = []
   }
 }
@@ -6569,9 +6571,46 @@ async function followRun(id, alive, set) {
   }
 }
 
+const RUNS_SHOWN = [10, 20, 50, 100]
+
+// loadRuns reads the latest runs of service, as many as are shown. draw
+// says whether to draw the page with them: 'now' (the operator asked), or
+// 'no' (the one that called draws it).
+async function loadRuns(service, draw) {
+  const n = S.runsShown
+  let runs = null
+  try {
+    runs = await api('GET', `/v1/custom/runs?service=${enc(service)}&limit=${n}`)
+  } catch (x) {
+    if (x instanceof Unauthorized) throw x
+    if (S.runList?.service === service) S.runList.err = x.message
+  }
+  if (S.runList?.service !== service || S.runsShown !== n) return
+  if (runs) S.runList = { service, runs, loaded: true, err: '' }
+  if (draw === 'now' && S.view === 'services') renderServices()
+}
+
+// runsHead is Latest runs' title, with how many of them are shown.
+function runsHead(s) {
+  const dd = dropdown(RUNS_SHOWN.map((n) => ({ value: String(n), label: String(n) })), { value: String(S.runsShown), label: 'How many runs to show' })
+  dd.classList.add('compact')
+  dd.addEventListener('change', () => {
+    S.runsShown = Number(dd.value)
+    try { localStorage.setItem('psps.runsShown', dd.value) } catch {}
+    guarded(() => loadRuns(s.name, 'now'))
+  })
+  return h('div', { class: 'block-head' }, h('h3', null, 'Latest runs'), dd)
+}
+
 // customRuns is a service's latest runs; one opens to what it printed.
 function customRuns(s) {
-  const runs = (S.customRuns || []).filter((r) => r.service === s.name)
+  if (S.runList?.service !== s.name) {
+    S.runList = { service: s.name, runs: [], loaded: false, err: '' }
+    guarded(() => loadRuns(s.name, 'now'))
+  }
+  const { runs, loaded, err } = S.runList
+  if (err && !loaded) return h('p', { class: 'form-error' }, err)
+  if (!loaded) return h('p', { class: 'note' }, 'Loading…')
   if (!runs.length) return h('p', { class: 'note' }, 'None yet. An agent runs an action at $PSPS_SVC_URL, the operator with Run on an env, or psps svc run.')
   return h('div', { class: 'list' }, runs.map((r) => {
     const open = S.runOpen?.id === r.run
