@@ -214,6 +214,8 @@ type fakeContainers struct {
 	refuseDisk error
 	diskFail   *isolation.DiskError
 	diskFailAt int64
+	// prunes are the PruneImages, each the images it was told to keep.
+	prunes [][]string
 	// evalResets are the EvalResets, as "container wipe".
 	evalResets []string
 	// killed are the containers Kill ended.
@@ -378,6 +380,25 @@ func (f *fakeContainers) DiskUsage(string) (isolation.DiskUsage, bool) {
 }
 
 func (f *fakeContainers) Preparing(string) (string, bool) { return "", false }
+
+func (f *fakeContainers) PruneImages(keep []string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prunes = append(f.prunes, keep)
+	return nil, nil
+}
+
+// lastPrune is what the last PruneImages kept, sorted.
+func (f *fakeContainers) lastPrune() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.prunes) == 0 {
+		return nil
+	}
+	keep := slices.Clone(f.prunes[len(f.prunes)-1])
+	slices.Sort(keep)
+	return keep
+}
 
 func (f *fakeContainers) CheckDisk(_ context.Context, container, image string, want int64) error {
 	f.mu.Lock()

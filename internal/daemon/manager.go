@@ -98,6 +98,9 @@ type Containers interface {
 	DiskUsage(container string) (isolation.DiskUsage, bool)
 	Preparing(container string) (string, bool)
 	CheckDisk(ctx context.Context, container, image string, want int64) error
+	// PruneImages removes the images neither psps builds now nor keep
+	// names, and says which (isolation/prune.go).
+	PruneImages(keep []string) ([]string, error)
 }
 
 // specOf is iso's VM as Create makes it, with the Mac's folders mounts.
@@ -314,7 +317,31 @@ func (m *Manager) Reconcile() error {
 	}
 	m.reconciled.Store(true)
 	m.resumeEvals()
+	m.pruneImages()
 	return nil
+}
+
+// pruneImages removes the images no isolation is on, and none of the
+// current psps's: at each start, and when an isolation may have left its
+// own, by an upgrade, a migration or going. An isolation that finds its
+// image gone later, its VM made anew, moves to the current one.
+func (m *Manager) pruneImages() {
+	isos, err := m.store.Isolations()
+	if err != nil {
+		m.log.Printf("removing unused images: %v", err)
+		return
+	}
+	keep := make([]string, 0, len(isos))
+	for _, iso := range isos {
+		keep = append(keep, iso.Image)
+	}
+	removed, err := m.cli.PruneImages(keep)
+	for _, ref := range removed {
+		m.log.Printf("image %s removed: no isolation is on it", ref)
+	}
+	if err != nil {
+		m.log.Printf("removing unused images: %v", err)
+	}
 }
 
 func (m *Manager) ensureRuntime(a store.Agent) (*runtime, error) {
@@ -763,6 +790,7 @@ func (m *Manager) CreateIsolation(ctx context.Context, req api.CreateIsolation, 
 // workspace, are kept. Running agents end ("lost" if they do not exit in
 // time) and start again on their next message.
 func (m *Manager) UpgradeIsolation(ctx context.Context, name string, progress io.Writer) (store.Isolation, error) {
+	defer m.pruneImages()
 	iso, err := m.isolationNamed(name)
 	if err != nil {
 		return iso, err
@@ -818,6 +846,7 @@ func (m *Manager) UpgradeIsolation(ctx context.Context, name string, progress io
 // the isolation back in its container, as it was; once it runs in krun,
 // its container and network go, and its container volumes too if purge.
 func (m *Manager) MigrateIsolation(ctx context.Context, name, rt string, purge bool, progress io.Writer) (store.Isolation, error) {
+	defer m.pruneImages()
 	iso, err := m.isolationNamed(name)
 	if err != nil {
 		return iso, err
@@ -1142,6 +1171,7 @@ func (m *Manager) resizeIsolation(ctx context.Context, id string, cpus int, memo
 // with them its sessions and workspaces, stay unless purge; nothing reuses
 // them, since a new isolation gets an ID of its own.
 func (m *Manager) DeleteIsolation(ctx context.Context, name string, purge bool) error {
+	defer m.pruneImages()
 	iso, err := m.isolationNamed(name)
 	if err != nil {
 		return err

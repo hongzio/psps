@@ -584,7 +584,11 @@ it). A container isolation can move to krun later (Moving to krun, below):
   `~/.local/share/psps/krun` (the root an APFS clone of the image, the
   volumes made on first boot), and its image is built without docker:
   the base image's layers pulled, then the Dockerfile's steps run in a VM
-  of their own.
+  of their own. A new psps (a new shim or Dockerfile) is a new image,
+  about a gigabyte; one that no isolation is on and that is not the
+  current psps's is removed when the daemon starts and after an upgrade, a
+  migration or an `iso rm` (the daemon log says which). Container's images
+  are left to container.
 
 Both run the same image, the same shim and the same agents, and everything
 else (proxies, forwards, jobs, shares) is the same for both.

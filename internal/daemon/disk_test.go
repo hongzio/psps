@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,5 +116,38 @@ func TestADiskLimitReplacesAKrunIsolationsVM(t *testing.T) {
 	// No limit: the home fills its volume again.
 	if iso, err = m.UpdateIsolation(ctx, "dev", api.UpdateIsolation{Disk: ptr("")}); err != nil || iso.Disk != "" || strings.Contains(e.fc.lastCreated(), "disk=") {
 		t.Fatalf("lifted: %+v, %v, created %q", iso.Isolation, err, e.fc.lastCreated())
+	}
+}
+
+// The images no isolation is on are removed at each start and whenever an
+// isolation may have left its own: an upgrade, a migration, its going.
+func TestUnusedImagesAreRemovedWhenAnIsolationLeavesOne(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	m, stop := e.daemon()
+	defer stop()
+	if got := e.fc.lastPrune(); !slices.Equal(got, []string{"fake:1"}) {
+		t.Fatalf("at start: kept %v", got)
+	}
+
+	if _, err := m.CreateIsolation(ctx, api.CreateIsolation{Name: "other", Runtime: isolation.RuntimeContainer, Fence: "off"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// It was on an image of its own, which no one is on once it is upgraded.
+	other, _ := m.isolationNamed("other")
+	other.Image = "fake:0"
+	e.st.PutIsolation(other)
+	if _, err := m.UpgradeIsolation(ctx, "other", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.fc.lastPrune(); !slices.Equal(got, []string{"fake:1", "fake:1"}) {
+		t.Fatalf("after an upgrade off fake:0: kept %v", got)
+	}
+
+	if err := m.DeleteIsolation(ctx, "other", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.fc.lastPrune(); !slices.Equal(got, []string{"fake:1"}) {
+		t.Fatalf("after one went: kept %v", got)
 	}
 }
