@@ -355,3 +355,55 @@ func TestACustomServiceRunsForAnAgent(t *testing.T) {
 		t.Fatal("its folder is still there")
 	}
 }
+
+// A source is kept to install from again: once it has been read, and when
+// a service is installed from it; the web is told of it, and forgetting it
+// leaves what was installed from it.
+func TestASourceIsKeptToInstallFromAgain(t *testing.T) {
+	_, m, _ := verifyEnv(t, proxy.NewRegistry(mailproxy.Service{}))
+	ctx := context.Background()
+	d := newCustomDirs(t)
+	m.SetCustom(d.config(t))
+	root := filepath.Dir(d.src)
+
+	if _, err := m.AddCustomSource(ctx, api.CustomSource{Source: filepath.Join(root, "nope")}); err == nil {
+		t.Fatal("kept a folder that is not there")
+	}
+	if _, err := m.AddCustomSource(ctx, api.CustomSource{Source: root, GitEnv: "work"}); err == nil {
+		t.Fatal("kept a folder with a git env")
+	}
+	got, err := m.AddCustomSource(ctx, api.CustomSource{Source: root})
+	if err != nil || got.Source.Source != root || got.Source.Where != root || got.Source.Ref != "" ||
+		len(got.Scan.Services) != 1 || got.Scan.Services[0].Name != "deploy" {
+		t.Fatalf("added %+v, %v", got, err)
+	}
+	again, err := m.AddCustomSource(ctx, api.CustomSource{Source: root + "/"})
+	if err != nil || again.Source.ID != got.Source.ID {
+		t.Fatalf("kept twice: %+v, %v", again, err)
+	}
+	if _, err := m.InstallCustom(ctx, api.CustomInstall{CustomSource: api.CustomSource{Source: d.src}}); err != nil {
+		t.Fatal(err)
+	}
+	srcs, err := m.CustomSources()
+	if err != nil || len(srcs) != 2 || srcs[0].Source != root || srcs[1].Source != d.src {
+		t.Fatalf("sources %+v, %v", srcs, err)
+	}
+	look, err := m.changeLooks(false)["custom"]()
+	if parts, _ := look.([]any); err != nil || len(parts) != 3 {
+		t.Fatalf("the web is not told of sources: %#v, %v", look, err)
+	}
+
+	if err := m.ForgetCustomSource(srcs[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	var he httpError
+	if err := m.ForgetCustomSource(srcs[1].ID); !errors.As(err, &he) || he.code != http.StatusNotFound {
+		t.Fatalf("forgot twice: %v", err)
+	}
+	if srcs, _ := m.CustomSources(); len(srcs) != 1 || srcs[0].ID != got.Source.ID {
+		t.Fatalf("after forgetting: %+v", srcs)
+	}
+	if svcs, _ := m.CustomList(); len(svcs) != 1 || svcs[0].Name != "deploy" {
+		t.Fatalf("forgetting its source took the service: %+v", svcs)
+	}
+}

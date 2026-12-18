@@ -228,6 +228,23 @@ func (s *Source) scanDir() ([]Found, error) {
 	return out, nil
 }
 
+// Spec is the source as it is kept: owner/repo[/PATH] at the ref it
+// reads, or the folder's path.
+func (s *Source) Spec() (source, ref string) {
+	if s.repo == nil {
+		return s.dir, ""
+	}
+	return strings.TrimSuffix(s.repo.Name()+"/"+s.repo.Path(), "/"), s.repo.Ref()
+}
+
+// SourceWhere is what a kept source is, as Where says it.
+func SourceWhere(source, ref string) string {
+	if IsPath(source) {
+		return source
+	}
+	return "github.com/" + source + " @ " + ref
+}
+
 // Where is what the source is, for what is said.
 func (s *Source) Where() string {
 	if s.repo == nil {

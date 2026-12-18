@@ -20,6 +20,7 @@ import (
 	"github.com/hongzio/psps/internal/paths"
 	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/customproxy"
+	"github.com/hongzio/psps/internal/proxy/skillproxy"
 	"github.com/hongzio/psps/internal/services"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -31,7 +32,7 @@ import (
 // stores their secrets, `psps iso expose` turns it on for an isolation.
 func svcCmd(p paths.Paths, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: psps svc ls|scan|add|update|rm|show|run|runs|log|cancel  (psps svc help: how a service is made)")
+		return errors.New("usage: psps svc ls|sources|scan|add|update|rm|show|run|runs|log|cancel  (psps svc help: how a service is made)")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -69,27 +70,28 @@ func svcCmd(p paths.Paths, args []string) error {
 		}
 		return tw.Flush()
 
+	case "sources", "source":
+		return svcSources(ctx, c, args[1:])
+
 	case "scan":
 		ref := fs.String("ref", "", "the branch, tag or commit to read (GitHub)")
 		gitEnv := fs.String("git-env", "", "a git env whose token reads a private repository")
 		pos := parse(fs, args[1:])
-		if len(pos) != 1 {
-			return errors.New("usage: psps svc scan SOURCE [--ref REF] [--git-env NAME]   (SOURCE: a folder, or owner/repo[/PATH])")
+		if len(pos) > 1 {
+			return errors.New("usage: psps svc scan [SOURCE [--ref REF] [--git-env NAME]]   (SOURCE: a folder, or owner/repo[/PATH]; none: every source kept)")
+		}
+		if len(pos) == 0 {
+			if *ref != "" || *gitEnv != "" {
+				return errors.New("--ref and --git-env are for a SOURCE given; a source kept has its own")
+			}
+			return scanKept(ctx, c)
 		}
 		scan, err := c.ScanCustom(ctx, api.CustomSource{Source: sourceArg(pos[0]), Ref: *ref, GitEnv: *gitEnv})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%s has %d service(s)\n", scan.Where, len(scan.Services))
-		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		for _, f := range scan.Services {
-			what := f.Summary
-			if f.Error != "" {
-				what = "cannot be installed: " + f.Error
-			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\n", orDash(f.Name), f.Where, what)
-		}
-		return tw.Flush()
+		printScan(scan)
+		return nil
 
 	case "add", "install":
 		ref := fs.String("ref", "", "the branch, tag or commit to read (GitHub)")
@@ -252,6 +254,145 @@ func svcCmd(p paths.Paths, args []string) error {
 
 // sourceArg makes a folder typed here absolute: the daemon does not know
 // where it was typed.
+func printScan(scan api.CustomScan) {
+	fmt.Printf("%s has %d service(s)\n", scan.Where, len(scan.Services))
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	for _, f := range scan.Services {
+		what := f.Summary
+		if f.Error != "" {
+			what = "cannot be installed: " + f.Error
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", orDash(f.Name), f.Where, what)
+	}
+	tw.Flush()
+}
+
+// scanKept lists what every source kept has; one that cannot be read
+// says why, and the rest are still listed.
+func scanKept(ctx context.Context, c *client.Client) error {
+	srcs, err := c.CustomSources(ctx)
+	if err != nil {
+		return err
+	}
+	if len(srcs) == 0 {
+		return errors.New("no source is kept: psps svc scan SOURCE, or psps svc sources add SOURCE to keep one")
+	}
+	failed := 0
+	for i, s := range srcs {
+		if i > 0 {
+			fmt.Println()
+		}
+		scan, err := c.ScanCustom(ctx, api.CustomSource{Source: s.Source, Ref: s.Ref, GitEnv: s.GitEnv})
+		if err != nil {
+			fmt.Printf("%s cannot be read: %v\n", s.Where, err)
+			failed++
+			continue
+		}
+		printScan(scan)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d sources could not be read", failed, len(srcs))
+	}
+	return nil
+}
+
+// svcSources keeps the sources services are installed from, so they need
+// not be typed again: psps svc add keeps the one it installs from too.
+func svcSources(ctx context.Context, c *client.Client, args []string) error {
+	sub := "ls"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet("svc sources "+sub, flag.ExitOnError)
+	switch sub {
+	case "ls", "list":
+		parse(fs, args)
+		srcs, err := c.CustomSources(ctx)
+		if err != nil {
+			return err
+		}
+		if len(srcs) == 0 {
+			fmt.Println("no source is kept: psps svc sources add SOURCE [--ref REF] [--git-env NAME]")
+			return nil
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "SOURCE\tGIT ENV\tKEPT")
+		for _, s := range srcs {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Where, orDash(s.GitEnv), s.AddedAt.Local().Format("2006-01-02 15:04"))
+		}
+		return tw.Flush()
+
+	case "add":
+		ref := fs.String("ref", "", "the branch, tag or commit to read (GitHub; default: the default branch)")
+		gitEnv := fs.String("git-env", "", "a git env whose token reads a private repository")
+		pos := parse(fs, args)
+		if len(pos) != 1 {
+			return errors.New("usage: psps svc sources add SOURCE [--ref REF] [--git-env NAME]   (SOURCE: a folder, or owner/repo[/PATH])")
+		}
+		got, err := c.AddCustomSource(ctx, api.CustomSource{Source: sourceArg(pos[0]), Ref: *ref, GitEnv: *gitEnv})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("kept %s\n", got.Source.Where)
+		printScan(got.Scan)
+		return nil
+
+	case "rm", "forget":
+		ref := fs.String("ref", "", "the ref of the one to forget, when several of one repository are kept")
+		pos := parse(fs, args)
+		if len(pos) != 1 {
+			return errors.New("usage: psps svc sources rm SOURCE [--ref REF]")
+		}
+		srcs, err := c.CustomSources(ctx)
+		if err != nil {
+			return err
+		}
+		hit := keptSource(srcs, pos[0], *ref)
+		switch len(hit) {
+		case 0:
+			return fmt.Errorf("no source %s is kept (psps svc sources lists them)", pos[0])
+		case 1:
+		default:
+			var refs []string
+			for _, s := range hit {
+				refs = append(refs, s.Ref)
+			}
+			return fmt.Errorf("%s is kept at %s: give --ref", pos[0], strings.Join(refs, ", "))
+		}
+		if err := c.ForgetCustomSource(ctx, hit[0].ID); err != nil {
+			return err
+		}
+		fmt.Printf("forgot %s; what was installed from it stays\n", hit[0].Where)
+		return nil
+	}
+	return errors.New("usage: psps svc sources [ls] | add SOURCE [--ref REF] [--git-env NAME] | rm SOURCE [--ref REF]")
+}
+
+// keptSource is the sources kept that arg names, as it was typed to keep
+// one (a folder, owner/repo[/PATH][@REF], a github.com address) or as the
+// list says it.
+func keptSource(srcs []api.SavedSource, arg, ref string) []api.SavedSource {
+	key := sourceArg(arg)
+	if !customproxy.IsPath(key) {
+		if sp, err := skillproxy.ParseSpec(arg); err == nil {
+			key = strings.TrimSuffix(sp.Repo+"/"+sp.Path, "/")
+			if ref == "" {
+				ref = sp.Ref
+			}
+		}
+	}
+	var out []api.SavedSource
+	for _, s := range srcs {
+		if s.Where == strings.TrimSpace(arg) {
+			return []api.SavedSource{s}
+		}
+		if s.Source == key && (ref == "" || s.Ref == ref) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func sourceArg(s string) string {
 	if strings.HasPrefix(s, "~/") {
 		if h, err := os.UserHomeDir(); err == nil {
@@ -538,6 +679,8 @@ An agent asks, from an isolation the service is on for:
   curl -sS "$PSPS_SVC_URL/deploy/prod/logs" --json '{"lines": 200}'
 
   psps svc add ./my-services [NAME...] | owner/repo[/PATH] [--ref R] [--git-env G]
+  psps svc sources [add SOURCE [--ref R] [--git-env G] | rm SOURCE]   kept to install from
+                                        again (svc add keeps its source); psps svc scan: what they have
   psps env add deploy prod --host u@h && psps env secret deploy prod --file SSH_KEY=~/.ssh/deploy
   psps iso expose dev deploy prod [--actions logs,deploy]
 `

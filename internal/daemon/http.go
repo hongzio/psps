@@ -164,6 +164,26 @@ func (m *Manager) Handler() http.Handler {
 		v, err := m.ScanCustom(r.Context(), req)
 		reply(w, v, err)
 	})
+	mux.HandleFunc("GET /v1/custom/sources", func(w http.ResponseWriter, r *http.Request) {
+		v, err := m.CustomSources()
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /v1/custom/sources", func(w http.ResponseWriter, r *http.Request) {
+		var req api.CustomSource
+		if !decode(w, r, &req) {
+			return
+		}
+		v, err := m.AddCustomSource(r.Context(), req)
+		reply(w, v, err)
+	})
+	mux.HandleFunc("DELETE /v1/custom/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			reply(w, nil, badRequest(fmt.Errorf("%q is not a source's number", r.PathValue("id"))))
+			return
+		}
+		reply(w, nil, m.ForgetCustomSource(id))
+	})
 	mux.HandleFunc("POST /v1/custom", func(w http.ResponseWriter, r *http.Request) {
 		var req api.CustomInstall
 		if !decode(w, r, &req) {

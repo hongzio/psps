@@ -1378,6 +1378,12 @@ kbd {
 .skill-pick-name { font-family: var(--mono); font-size: 14px; font-weight: 600; }
 .skill-pick-path { font-family: var(--mono); font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
 .skill-pick .hint { color: var(--muted); font-size: 13px; }
+.source-card { display: grid; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--border); }
+.block h3 + .source-card { border-top: 0; padding-top: 0; }
+.source-head { display: flex; align-items: center; gap: 8px; }
+.source-head .grow { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.source-where { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.source-card .actions, .source-card p { margin: 0; }
 .skill-pick .hint.warn, .skill-from .hint.warn { color: var(--warn); }
 .subform .field[hidden] { display: none; }
 .skill-checked { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: -4px 0 12px; }

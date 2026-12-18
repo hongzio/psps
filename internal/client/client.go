@@ -645,6 +645,20 @@ func (c *Client) ScanCustom(ctx context.Context, req api.CustomSource) (api.Cust
 	return v, c.do(ctx, "POST", "/v1/custom/scan", req, &v)
 }
 
+func (c *Client) CustomSources(ctx context.Context) ([]api.SavedSource, error) {
+	var v []api.SavedSource
+	return v, c.do(ctx, "GET", "/v1/custom/sources", nil, &v)
+}
+
+func (c *Client) AddCustomSource(ctx context.Context, req api.CustomSource) (api.SourceAdded, error) {
+	var v api.SourceAdded
+	return v, c.do(ctx, "POST", "/v1/custom/sources", req, &v)
+}
+
+func (c *Client) ForgetCustomSource(ctx context.Context, id int64) error {
+	return c.do(ctx, "DELETE", "/v1/custom/sources/"+strconv.FormatInt(id, 10), nil, nil)
+}
+
 func (c *Client) InstallCustom(ctx context.Context, req api.CustomInstall) ([]api.CustomService, error) {
 	var v []api.CustomService
 	return v, c.do(ctx, "POST", "/v1/custom", req, &v)

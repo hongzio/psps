@@ -172,14 +172,18 @@ func (m *Manager) changeLooks(all bool) map[string]func() (any, error) {
 		},
 	}
 	if m.custom != nil {
-		// The installed services and their latest runs.
+		// The installed services, their latest runs, and the sources kept.
 		looks["custom"] = func() (any, error) {
 			svcs, err := m.CustomList()
 			if err != nil {
 				return nil, err
 			}
 			runs, err := m.CustomRuns("", "", 50)
-			return []any{svcs, runs}, err
+			if err != nil {
+				return nil, err
+			}
+			sources, err := m.CustomSources()
+			return []any{svcs, runs, sources}, err
 		}
 	}
 	if all {

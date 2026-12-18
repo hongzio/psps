@@ -249,6 +249,71 @@ func (m *Manager) ScanCustom(ctx context.Context, req api.CustomSource) (api.Cus
 	return api.CustomScan{Where: src.Where(), Services: found}, nil
 }
 
+// CustomSources is every source kept to install from.
+func (m *Manager) CustomSources() ([]api.SavedSource, error) {
+	if err := m.customOn(); err != nil {
+		return nil, err
+	}
+	rows, err := m.store.CustomSources()
+	if err != nil {
+		return nil, err
+	}
+	out := []api.SavedSource{}
+	for _, r := range rows {
+		out = append(out, savedSource(r))
+	}
+	return out, nil
+}
+
+func savedSource(r store.CustomSource) api.SavedSource {
+	return api.SavedSource{ID: r.ID, Source: r.Source, Ref: r.Ref, GitEnv: r.GitEnv, Where: customproxy.SourceWhere(r.Source, r.Ref), AddedAt: r.AddedAt}
+}
+
+// AddCustomSource keeps a source once it has been read, so a typo or a
+// repository its git env cannot read is not kept; what it has comes back.
+// One kept already is read with req's git env from now on.
+func (m *Manager) AddCustomSource(ctx context.Context, req api.CustomSource) (api.SourceAdded, error) {
+	if err := m.customOn(); err != nil {
+		return api.SourceAdded{}, err
+	}
+	src, err := m.custom.fetcher.Open(ctx, req.Source, req.Ref, req.GitEnv)
+	if err != nil {
+		return api.SourceAdded{}, denied(err)
+	}
+	found, err := src.Scan(ctx)
+	if err != nil {
+		return api.SourceAdded{}, denied(err)
+	}
+	if found == nil {
+		found = []customproxy.Found{}
+	}
+	row, err := m.keepSource(src, req.GitEnv)
+	if err != nil {
+		return api.SourceAdded{}, err
+	}
+	return api.SourceAdded{Source: savedSource(row), Scan: api.CustomScan{Where: src.Where(), Services: found}}, nil
+}
+
+func (m *Manager) keepSource(src *customproxy.Source, gitEnv string) (store.CustomSource, error) {
+	source, ref := src.Spec()
+	return m.store.PutCustomSource(store.CustomSource{Source: source, Ref: ref, GitEnv: gitEnv})
+}
+
+// ForgetCustomSource stops keeping a source; what was installed from it
+// stays, and updates from where it came from.
+func (m *Manager) ForgetCustomSource(id int64) error {
+	if err := m.customOn(); err != nil {
+		return err
+	}
+	if err := m.store.DeleteCustomSource(id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return httpError{http.StatusNotFound, fmt.Errorf("no source %d is kept", id)}
+		}
+		return err
+	}
+	return nil
+}
+
 // denied makes a refusal a 400, which says why.
 func denied(err error) error {
 	var d *proxy.Denied
@@ -360,6 +425,10 @@ func (m *Manager) InstallCustom(ctx context.Context, req api.CustomInstall) ([]a
 		}
 	}
 	m.rebuildRegistry()
+	// Installed from, it is kept, to install from again without typing it.
+	if _, err := m.keepSource(src, req.GitEnv); err != nil {
+		m.log.Printf("custom source %s not kept: %v", src.Where(), err)
+	}
 	return out, nil
 }
 

@@ -36,7 +36,108 @@ CREATE TABLE IF NOT EXISTS custom_runs (
 	ended_at   TEXT
 );
 CREATE INDEX IF NOT EXISTS custom_runs_status ON custom_runs(status);
+CREATE TABLE IF NOT EXISTS custom_sources (
+	id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	source   TEXT NOT NULL,
+	ref      TEXT NOT NULL DEFAULT '',
+	git_env  TEXT NOT NULL DEFAULT '',
+	added_at TEXT NOT NULL,
+	UNIQUE (source, ref)
+);
 `
+
+// CustomSource is a source the operator keeps, to install services from
+// without typing it again: a GitHub repository (Source owner/repo[/PATH],
+// at Ref, read with GitEnv's token) or a folder of the Mac's (Source its
+// path).
+type CustomSource struct {
+	ID      int64     `json:"id"`
+	Source  string    `json:"source"`
+	Ref     string    `json:"ref,omitempty"`
+	GitEnv  string    `json:"git_env,omitempty"`
+	AddedAt time.Time `json:"added_at"`
+}
+
+// PutCustomSource keeps a source; one kept already (the same source at
+// the same ref) is read with GitEnv's token from now on.
+func (s *Store) PutCustomSource(c CustomSource) (CustomSource, error) {
+	if c.AddedAt.IsZero() {
+		c.AddedAt = time.Now().UTC()
+	}
+	err := s.db.QueryRow(`INSERT INTO custom_sources (source, ref, git_env, added_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(source, ref) DO UPDATE SET git_env=excluded.git_env
+		RETURNING id, added_at`, c.Source, c.Ref, c.GitEnv, ts(c.AddedAt)).Scan(&c.ID, new(string))
+	if err != nil {
+		return c, err
+	}
+	return s.customSource(c.ID)
+}
+
+func (s *Store) customSource(id int64) (CustomSource, error) {
+	var c CustomSource
+	var added string
+	err := s.db.QueryRow(`SELECT id, source, ref, git_env, added_at FROM custom_sources WHERE id = ?`, id).Scan(&c.ID, &c.Source, &c.Ref, &c.GitEnv, &added)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrNotFound
+	}
+	c.AddedAt = parseTS(added)
+	return c, err
+}
+
+// CustomSources is every source kept, the first kept first.
+func (s *Store) CustomSources() ([]CustomSource, error) {
+	rows, err := s.db.Query(`SELECT id, source, ref, git_env, added_at FROM custom_sources ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CustomSource
+	for rows.Next() {
+		var c CustomSource
+		var added string
+		if err := rows.Scan(&c.ID, &c.Source, &c.Ref, &c.GitEnv, &added); err != nil {
+			return nil, err
+		}
+		c.AddedAt = parseTS(added)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// DeleteCustomSource forgets a source; what was installed from it stays.
+func (s *Store) DeleteCustomSource(id int64) error {
+	res, err := s.db.Exec(`DELETE FROM custom_sources WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// customSourcesSeeded is the meta key that says the repositories installed
+// services came from were kept as sources, once, when sources began.
+const customSourcesSeeded = "custom_sources_seeded"
+
+// seedCustomSources keeps, once, each repository an installed service came
+// from as a source, at the ref it follows and with the git env that reads
+// it; one forgotten later is not kept again.
+func seedCustomSources(db *sql.DB) error {
+	var done int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM meta WHERE key = ?`, customSourcesSeeded).Scan(&done); err != nil || done > 0 {
+		return err
+	}
+	if _, err := db.Exec(`INSERT INTO custom_sources (source, ref, git_env, added_at)
+		SELECT json_extract(origin, '$.repo'), COALESCE(json_extract(origin, '$.ref'), ''), COALESCE(json_extract(origin, '$.git_env'), ''), MIN(installed_at)
+		FROM custom_services WHERE COALESCE(json_extract(origin, '$.repo'), '') != ''
+		GROUP BY 1, 2 ORDER BY MIN(installed_at)
+		ON CONFLICT(source, ref) DO NOTHING`); err != nil {
+		return err
+	}
+	_, err := db.Exec(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING`, customSourcesSeeded)
+	return err
+}
 
 // CustomService is an installed service: its name and where it came from
 // (a customproxy.Origin, as JSON).

@@ -166,6 +166,9 @@ const S = {
   // service's runs, runForm an env's form that runs an action.
   custom: [],
   customRuns: [],
+  // The sources kept to install from, and what each was found to have.
+  customSources: [],
+  sourceScans: {},
   add: null,
   runOpen: null,
   runForm: null,
@@ -6220,101 +6223,65 @@ function serviceList() {
 
 async function refreshCustom() {
   try {
-    const [custom, runs] = await Promise.all([api('GET', '/v1/custom'), api('GET', '/v1/custom/runs?limit=50')])
+    const [custom, runs, sources] = await Promise.all([api('GET', '/v1/custom'), api('GET', '/v1/custom/runs?limit=50'), api('GET', '/v1/custom/sources')])
     S.custom = custom || []
     S.customRuns = runs || []
+    S.customSources = sources || []
   } catch (x) {
     if (x instanceof Unauthorized) throw x
     S.custom = []
     S.customRuns = []
+    S.customSources = []
   }
 }
 
-// customAdd is the page that finds the services a folder or a repository
-// has, to install those picked. What it holds lives in S.add, so a redraw
-// of the page keeps it.
+// customAdd is the page that installs services from the sources kept: each
+// one is read when the page first shows it, and its services are ticked to
+// install. A source is kept once it has been read (and when a service is
+// installed from it, here or by psps svc add); what the add form holds
+// lives in S.add and what each source has in S.sourceScans, so a redraw of
+// the page keeps them.
+const sourceDraws = new Map()
+
 function customAdd() {
-  const st = S.add || (S.add = { from: 'github', path: '', repo: '', ref: '', gitEnv: '', found: null, picked: [], where: '', asked: null, err: '', busy: false })
-  const installed = new Set(serviceList().map((s) => s.name))
-  const found = h('div')
-  const forget = () => { if (st.found || st.err) { st.found = null; st.picked = []; st.err = ''; drawFound() } }
+  const st = S.add || (S.add = { from: 'github', path: '', repo: '', ref: '', gitEnv: '', err: '', busy: false })
+  const sources = S.customSources || []
+  sourceDraws.clear()
+  for (const src of sources) if (!S.sourceScans[src.id]) scanSource(src)
+  const gitEnvs = S.envs.filter((x) => x.service === 'git').map((x) => x.name)
+  const form = h('div')
   const input = (key, attrs) => {
     const el = h('input', { class: 'mono', value: st[key], autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', ...attrs })
-    el.addEventListener('input', () => { st[key] = el.value; forget() })
+    el.addEventListener('input', () => { st[key] = el.value; if (st.err) { st.err = ''; drawForm() } })
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add() } })
     return el
   }
-  const enterLooks = (el) => { el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); look() } }); return el }
-  const source = () => st.from === 'folder'
-    ? { source: st.path.trim() }
-    : { source: st.repo.trim(), ...(st.ref.trim() ? { ref: st.ref.trim() } : {}), ...(st.gitEnv ? { git_env: st.gitEnv } : {}) }
-  const look = async () => {
-    const src = source()
-    if (!src.source) st.err = st.from === 'folder' ? 'Give a folder of the Mac’s.' : 'Give a repository: owner/repo.'
-    else if (st.from === 'folder' && !/^[~/]/.test(src.source)) st.err = 'Give the folder’s whole path, from / or ~.'
-    if (st.err) { drawFound(); return }
+  const add = async () => {
+    const src = st.from === 'folder'
+      ? { source: st.path.trim() }
+      : { source: st.repo.trim(), ...(st.ref.trim() ? { ref: st.ref.trim() } : {}), ...(st.gitEnv ? { git_env: st.gitEnv } : {}) }
+    st.err = !src.source ? (st.from === 'folder' ? 'Give a folder of the Mac’s.' : 'Give a repository: owner/repo.')
+      : st.from === 'folder' && !/^[~/]/.test(src.source) ? 'Give the folder’s whole path, from / or ~.' : ''
+    if (st.err) { drawForm(); return }
     st.busy = true
-    st.found = null
-    drawFound()
+    drawForm()
     try {
-      const got = await api('POST', '/v1/custom/scan', src)
-      st.found = got.services || []
-      st.where = got.where
-      st.asked = src
-      const free = st.found.filter((f) => f.name && !f.error && !installed.has(f.name))
-      st.picked = free.length === 1 ? [free[0].name] : []
-    } catch (x) {
-      if (x instanceof Unauthorized) { S.authed = false; render(); return }
-      st.err = x.message
-    }
-    st.busy = false
-    drawFound()
-  }
-  const install = async () => {
-    st.busy = true
-    st.err = ''
-    drawFound()
-    try {
-      const got = await api('POST', '/v1/custom', { ...st.asked, names: st.picked })
-      S.add = null
-      toast(`Installed ${got.map((c) => c.name).join(', ')}: give it an env, then turn it on for an isolation`)
-      await refreshServices()
-      go(svcHash(got[0].name))
+      const got = await api('POST', '/v1/custom/sources', src)
+      S.sourceScans[got.source.id] = { found: got.scan.services || [], where: got.scan.where, picked: [], busy: false, err: '' }
+      S.customSources = [...sources.filter((x) => x.id !== got.source.id), got.source].sort((a, b) => a.id - b.id)
+      S.add = { from: st.from, path: '', repo: '', ref: '', gitEnv: st.gitEnv, err: '', busy: false }
+      toast(`Kept ${got.source.where}: tick its services to install them`)
+      renderServices()
     } catch (x) {
       if (x instanceof Unauthorized) { S.authed = false; render(); return }
       st.err = x.message
       st.busy = false
-      drawFound()
+      drawForm()
     }
-  }
-  const drawFound = () => {
-    const rows = (st.found || []).map((f) => {
-      const have = !!f.name && installed.has(f.name)
-      const on = st.picked.includes(f.name)
-      return h('button', {
-        type: 'button', role: 'checkbox', 'aria-checked': on ? 'true' : 'false', class: 'skill-pick' + (on ? ' on' : ''),
-        disabled: !f.name || !!f.error || have || st.busy,
-        onclick: () => { st.picked = on ? st.picked.filter((n) => n !== f.name) : [...st.picked, f.name]; drawFound() },
-      }, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
-      h('span', { class: 'skill-pick-text' },
-        h('span', { class: 'skill-pick-line' }, h('span', { class: 'skill-pick-name' }, f.name || '(no name)'), h('span', { class: 'skill-pick-path' }, f.where)),
-        f.summary ? h('span', { class: 'hint' }, f.summary) : null,
-        f.error ? h('span', { class: 'hint warn' }, f.error) : null),
-      have ? h('span', { class: 'chip' }, 'installed') : null)
-    })
-    const n = st.picked.length
-    found.replaceChildren(h('div', null,
-      st.found ? h('div', { class: 'field' }, h('label', null, 'services'),
-        rows.length ? h('div', { class: 'skill-found', role: 'group', 'aria-label': 'Services found' }, rows) : null,
-        h('span', { class: 'hint' }, rows.length ? `${plural(rows.length, 'service')} in ${st.where}` : `No psps-service.toml in ${st.where}.`)) : null,
-      st.busy && !st.found ? h('p', { class: 'note' }, st.from === 'folder' ? 'Looking in the folder…' : 'Looking in the repository…') : null,
-      st.err ? h('p', { class: 'form-error' }, st.err) : null,
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn' + (st.found ? '' : ' primary'), disabled: st.busy, onclick: look }, st.found ? 'Look again' : 'Look'),
-        st.found ? h('button', { class: 'btn primary', disabled: st.busy || !n, onclick: install }, st.busy ? 'Installing…' : n > 1 ? `Install ${n} services` : 'Install') : null)))
   }
   const seg = (id, label) => h('button', {
     type: 'button', role: 'radio', class: 'btn opt' + (st.from === id ? ' on' : ''), 'aria-checked': st.from === id ? 'true' : 'false',
-    onclick: () => { if (st.from !== id) { st.from = id; st.found = null; st.picked = []; st.err = ''; renderServices() } },
+    onclick: () => { if (st.from !== id) { st.from = id; st.err = ''; renderServices() } },
   }, label)
   let where
   if (st.from === 'folder') {
@@ -6323,33 +6290,152 @@ function customAdd() {
       dirCompleter(path, () => '', {
         list: (typed) => api('GET', `/v1/admin/dirs?path=${enc(typed)}`),
         missing: 'No such directory on this Mac.',
-        onAccept: () => { st.path = path.value; forget() },
+        onAccept: () => { st.path = path.value },
       }),
-      h('span', { class: 'hint' }, 'a service’s folder, or one with services under it; copied as it is now'))]
+      h('span', { class: 'hint' }, 'a service’s folder, or one with services under it; a service is copied as it is when installed'))]
   } else {
-    const gitEnvs = S.envs.filter((x) => x.service === 'git').map((x) => x.name)
     const gitEnv = dropdown([{ value: '', label: 'none: a public repository' }, ...gitEnvs], { value: st.gitEnv, label: 'git env' })
     gitEnv.id = 'svc-git-env'
-    gitEnv.addEventListener('change', () => { st.gitEnv = gitEnv.value; forget() })
+    gitEnv.addEventListener('change', () => { st.gitEnv = gitEnv.value })
     where = [h('div', { class: 'field-row' },
-      h('div', { class: 'field grow' }, h('label', { for: 'svc-repo' }, 'repository'), enterLooks(input('repo', { id: 'svc-repo', placeholder: 'owner/repo, or a github.com address' })),
+      h('div', { class: 'field grow' }, h('label', { for: 'svc-repo' }, 'repository'), input('repo', { id: 'svc-repo', placeholder: 'owner/repo, or a github.com address' }),
         h('span', { class: 'hint' }, 'owner/repo, or owner/repo/PATH for a folder in it')),
-      h('div', { class: 'field' }, h('label', { for: 'svc-ref' }, 'ref'), enterLooks(input('ref', { id: 'svc-ref', placeholder: 'the default branch' })),
+      h('div', { class: 'field' }, h('label', { for: 'svc-ref' }, 'ref'), input('ref', { id: 'svc-ref', placeholder: 'the default branch' }),
         h('span', { class: 'hint' }, 'a branch, tag or commit')),
       h('div', { class: 'field' }, h('label', { for: 'svc-git-env' }, 'git env'), gitEnv,
         h('span', { class: 'hint' }, 'for a private repository: whose token reads it')))]
   }
-  drawFound()
+  // replaceChildren, unlike h, would write a null out as text.
+  const drawForm = () => form.replaceChildren(...[
+    st.err ? h('p', { class: 'form-error' }, st.err) : null,
+    st.busy ? h('p', { class: 'note' }, st.from === 'folder' ? 'Looking in the folder…' : 'Looking in the repository…') : null,
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', disabled: st.busy, onclick: add }, st.busy ? 'Adding…' : 'Add')),
+  ].filter(Boolean))
+  drawForm()
   return [
     backLink('#/services', 'Services'),
     h('div', { class: 'detail-head' }, h('div', { class: 'grow' }, h('div', { class: 'label' }, SERVICE_GROUPS[3].name), h('h2', null, 'Add services'))),
     h('p', { class: 'lead' }, 'Services from a folder of the Mac’s or a GitHub repository. An isolation one is on for asks it to run an action; its script runs on the Mac with the env’s secrets, which the agents never see.'),
-    block(null, h('div', { class: 'skill-from' },
+    sources.length ? block(`Sources · ${sources.length}`, sources.map(sourceCard)) : null,
+    block(sources.length ? 'Add a source' : 'Add a source to install from', h('div', { class: 'skill-from' },
       h('div', { class: 'field' }, h('label', null, 'from'),
         h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Where the services are' }, seg('github', 'GitHub'), seg('folder', 'Folder on the Mac'))),
-      where, found)),
+      where, form),
+    h('p', { class: 'hint' }, 'It is kept here, with its services to tick; psps svc sources lists the same.')),
     h('p', { class: 'note' }, 'A service is a folder with psps-service.toml (its actions, settings and secrets), usage/SKILL.md (what its isolations are told) and its script. psps svc help shows the format.'),
   ]
+}
+
+// scanSource reads what a kept source has, and draws its card again.
+async function scanSource(src) {
+  const sc = S.sourceScans[src.id] = { ...(S.sourceScans[src.id] || { found: null, where: src.where, picked: [] }), busy: true, err: '' }
+  sourceDraws.get(src.id)?.()
+  try {
+    const got = await api('POST', '/v1/custom/scan', sourceOf(src))
+    sc.found = got.services || []
+    sc.where = got.where
+    sc.picked = sc.picked.filter((n) => sc.found.some((f) => f.name === n))
+  } catch (x) {
+    if (x instanceof Unauthorized) { S.authed = false; render(); return }
+    sc.found = null
+    sc.err = x.message
+  }
+  sc.busy = false
+  sourceDraws.get(src.id)?.()
+}
+
+const sourceOf = (src) => ({ source: src.source, ...(src.ref ? { ref: src.ref } : {}), ...(src.git_env ? { git_env: src.git_env } : {}) })
+
+// installedFrom is whether an installed service came from src.
+function installedFrom(src, c) {
+  const o = c?.origin || {}
+  if (src.source.startsWith('/')) return !!o.path && (o.path === src.source || o.path.startsWith(src.source.replace(/\/$/, '') + '/'))
+  return !!o.repo && (src.source === o.repo || src.source.startsWith(o.repo + '/'))
+}
+
+// sourceCard is a kept source: its services, ticked to install, those
+// installed already marked so.
+function sourceCard(src) {
+  const card = h('div', { class: 'source-card' })
+  const draw = () => {
+    const sc = S.sourceScans[src.id] || { found: null, picked: [], busy: true }
+    const taken = new Set(serviceList().map((s) => s.name))
+    const rows = (sc.found || []).map((f) => {
+      const c = f.name ? customOf(f.name) : null
+      const have = !!f.name && taken.has(f.name)
+      const on = sc.picked.includes(f.name)
+      const chip = !have ? null : !c ? h('span', { class: 'chip', title: 'psps has a service of this name' }, 'name taken')
+        : installedFrom(src, c) ? h('span', { class: 'chip' }, 'installed')
+          : h('span', { class: 'chip', title: `${f.name} was installed from ${c.origin?.repo ? 'github.com/' + c.origin.repo : c.origin?.path || 'elsewhere'}` }, 'installed from elsewhere')
+      return h('button', {
+        type: 'button', role: 'checkbox', 'aria-checked': on || have ? 'true' : 'false', class: 'skill-pick' + (on || (have && c && installedFrom(src, c)) ? ' on' : ''),
+        disabled: !f.name || !!f.error || have || sc.busy,
+        onclick: () => { sc.picked = on ? sc.picked.filter((n) => n !== f.name) : [...sc.picked, f.name]; draw() },
+      }, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
+      h('span', { class: 'skill-pick-text' },
+        h('span', { class: 'skill-pick-line' }, h('span', { class: 'skill-pick-name' }, f.name || '(no name)'), h('span', { class: 'skill-pick-path' }, f.where)),
+        f.summary ? h('span', { class: 'hint' }, f.summary) : null,
+        f.error ? h('span', { class: 'hint warn' }, f.error) : null),
+      chip)
+    })
+    const n = sc.picked.length
+    const free = (sc.found || []).filter((f) => f.name && !f.error && !taken.has(f.name)).length
+    const install = async () => {
+      sc.busy = sc.installing = true
+      sc.err = ''
+      draw()
+      try {
+        const got = await api('POST', '/v1/custom', { ...sourceOf(src), names: sc.picked })
+        sc.picked = []
+        sc.busy = sc.installing = false
+        await refreshServices()
+        if (got.length === 1) {
+          toast(`Installed ${got[0].name}: give it an env, then turn it on for an isolation`)
+          go(svcHash(got[0].name))
+        } else {
+          toast(`Installed ${got.map((c) => c.name).join(', ')}: give each an env, then turn it on for an isolation`)
+          renderServices()
+        }
+      } catch (x) {
+        if (x instanceof Unauthorized) { S.authed = false; render(); return }
+        sc.err = x.message
+        sc.busy = sc.installing = false
+        draw()
+      }
+    }
+    const forget = async () => {
+      try {
+        await api('DELETE', `/v1/custom/sources/${src.id}`)
+      } catch (x) {
+        if (x instanceof Unauthorized) { S.authed = false; render(); return }
+        toast(x.message, true)
+        return
+      }
+      S.customSources = (S.customSources || []).filter((x) => x.id !== src.id)
+      delete S.sourceScans[src.id]
+      toast(`Forgot ${src.where}; what was installed from it stays`)
+      renderServices()
+    }
+    card.replaceChildren(...[
+      h('div', { class: 'source-head' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'source-where mono' }, src.where),
+          src.git_env ? h('span', { class: 'hint' }, `read with git env ${src.git_env}`) : null),
+        h('button', { class: 'btn', disabled: sc.busy, onclick: () => scanSource(src), title: 'Read it again' }, 'Look again'),
+        h('button', { class: 'btn ghost', disabled: sc.busy, onclick: forget, title: 'Stop keeping it; what was installed from it stays' }, 'Forget')),
+      rows.length ? h('div', { class: 'skill-found', role: 'group', 'aria-label': `Services in ${src.where}` }, rows) : null,
+      sc.busy && !sc.found ? h('p', { class: 'note' }, 'Looking…') : null,
+      sc.found && !rows.length ? h('p', { class: 'note' }, 'No psps-service.toml here.') : null,
+      sc.err ? h('p', { class: 'form-error' }, sc.err) : null,
+      sc.err && !sc.found && !src.source.startsWith('/') ? h('p', { class: 'hint' }, 'Add it again below with another git env to read it with that one.') : null,
+      free ? h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', disabled: sc.busy || !n, onclick: install },
+          sc.installing ? 'Installing…' : n > 1 ? `Install ${n} services` : n ? 'Install' : 'Tick services to install')) : null,
+    ].filter(Boolean))
+  }
+  sourceDraws.set(src.id, draw)
+  draw()
+  return card
 }
 
 // customPackage is where an installed service came from and what it has.

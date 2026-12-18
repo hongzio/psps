@@ -318,6 +318,9 @@ func migrate(db *sql.DB) error {
 	if err := migrateIsolationIDs(db); err != nil {
 		return err
 	}
+	if err := seedCustomSources(db); err != nil {
+		return err
+	}
 	return migrateKanbanKeys(db)
 }
 

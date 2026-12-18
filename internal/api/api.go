@@ -1232,6 +1232,23 @@ type CustomScan struct {
 	Services []customproxy.Found `json:"services"`
 }
 
+// SavedSource is a source kept to install from again: Source is
+// owner/repo[/PATH] or a folder's path, Where what it is in words.
+type SavedSource struct {
+	ID      int64     `json:"id"`
+	Source  string    `json:"source"`
+	Ref     string    `json:"ref,omitempty"`
+	GitEnv  string    `json:"git_env,omitempty"`
+	Where   string    `json:"where"`
+	AddedAt time.Time `json:"added_at"`
+}
+
+// SourceAdded is a source kept, and what it has.
+type SourceAdded struct {
+	Source SavedSource `json:"source"`
+	Scan   CustomScan  `json:"scan"`
+}
+
 // CustomInstall installs the services named (all of them with All, the
 // only one when the source has one) from a source.
 type CustomInstall struct {

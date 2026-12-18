@@ -1999,6 +1999,10 @@ settings and secrets, and it is turned on per isolation.
 psps svc scan ~/ops/services                 # what a folder (or owner/repo) has
 psps svc add ~/ops/services deploy logs      # install two of them (--all: every one)
 psps svc add acme/ops/services --ref v2      # ...or from GitHub; --git-env NAME for a private one
+psps svc sources                             # the sources kept: svc add keeps its own
+psps svc sources add acme/ops --git-env work # keep one to install from later
+psps svc scan                                # what every source kept has
+psps svc sources rm acme/ops                 # forget it; what was installed from it stays
 psps env help deploy                         # its settings and secrets
 psps env add deploy prod --host deploy@app.example --known-hosts @~/.ssh/known_hosts_app
 psps env secret deploy prod --file SSH_KEY=~/.ssh/deploy_app   # the others are asked for
@@ -2012,8 +2016,14 @@ psps svc rm deploy --force                   # with its envs and their secrets
 ```
 
 The web has the same under Services: **Installed** lists them, **Add from a
-folder or GitHub** finds and installs them, an env's **Run** runs an action,
-and **Latest runs** unfolds a run to what it printed, live while it runs.
+folder or GitHub** keeps the sources and lists each one's services to tick
+and install, an env's **Run** runs an action, and **Latest runs** unfolds a
+run to what it printed, live while it runs.
+
+A source is kept once it has been read (so a typo, or a private repository
+its git env cannot read, is not), and whenever a service is installed from
+it. It is kept at the ref it was read at, with the git env that read it;
+adding it again with another git env changes which one reads it.
 
 ### What a service is
 
