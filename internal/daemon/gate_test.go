@@ -24,6 +24,9 @@ func newAnswerStub() *answerStub {
 	return &answerStub{stuck: map[string]bool{}, slow: map[string]bool{}, asked: map[string]int{}, ran: map[string]int{}}
 }
 
+// Preparing: none of its VMs is readying its disks.
+func (s *answerStub) Preparing(string) (string, bool) { return "", false }
+
 func (s *answerStub) setStuck(c string, v bool) {
 	s.mu.Lock()
 	s.stuck[c] = v

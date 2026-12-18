@@ -98,8 +98,9 @@ func (m *Model) handleIsoKey(msg tea.KeyMsg) tea.Cmd {
 		mem := textField("Memory", "4G", "")
 		mem.text.SetValue("4G")
 		swap := textField("Swap", "e.g. 8G; empty: none", "")
+		disk := textField("Disk", "e.g. 100G; empty: no limit", "the most its home and /tmp hold; krun only, nothing set aside")
 		rt := selectField("Runtime", []string{isolation.RuntimeKrun, isolation.RuntimeContainer}, "krun: libkrun, run by psps; container: Apple's, installed yourself")
-		p.mode, p.form = isoNew, &form{fields: []*field{name, mem, swap, rt}}
+		p.mode, p.form = isoNew, &form{fields: []*field{name, mem, swap, disk, rt}}
 		name.focus(true)
 	case ok && k.Is(msg, "iso_env"):
 		key := textField("Variable", "e.g. CLAUDE_CODE_OAUTH_TOKEN", "")
@@ -118,7 +119,9 @@ func (m *Model) handleIsoKey(msg tea.KeyMsg) tea.Cmd {
 		mem.text.SetValue(iso.Memory)
 		swap := textField("Swap", "e.g. 8G; empty: none", "a later swap goes on without a restart")
 		swap.text.SetValue(iso.Swap)
-		p.mode, p.form = isoSettings, &form{fields: []*field{name, cpus, mem, swap}}
+		disk := textField("Disk", "e.g. 100G; empty: no limit", "the most its home and /tmp hold (krun); a new one resizes it as the VM starts, minutes for a big shrink")
+		disk.text.SetValue(iso.Disk)
+		p.mode, p.form = isoSettings, &form{fields: []*field{name, cpus, mem, swap, disk}}
 		name.focus(true)
 	case ok && k.Is(msg, "iso_login"):
 		return m.openCLIs(iso.Name)
@@ -177,14 +180,14 @@ func (m *Model) handleIsoFormKey(msg tea.KeyMsg) tea.Cmd {
 	be := m.be
 	switch p.mode {
 	case isoNew:
-		name, mem, swap, rt := p.form.fields[0].value(), p.form.fields[1].value(), p.form.fields[2].value(), p.form.fields[3].value()
+		name, mem, swap, disk, rt := p.form.fields[0].value(), p.form.fields[1].value(), p.form.fields[2].value(), p.form.fields[3].value(), p.form.fields[4].value()
 		if name == "" {
 			m.setFlash("a name is required", true)
 			return nil
 		}
 		p.mode, p.form, p.busy = isoList, nil, "creating "+name+"… (the first isolation builds the image; a few minutes)"
 		return m.do("isolation "+name+" is up; log an agent in with "+m.keys.Label("iso_login"), true, func(ctx context.Context) error {
-			_, err := be.CreateIsolation(ctx, api.CreateIsolation{Name: name, Memory: mem, Swap: swap, Runtime: rt})
+			_, err := be.CreateIsolation(ctx, api.CreateIsolation{Name: name, Memory: mem, Swap: swap, Disk: disk, Runtime: rt})
 			return err
 		})
 	case isoSettings:
@@ -243,12 +246,20 @@ func (m *Model) saveIsoSettings(iso api.Isolation) tea.Cmd {
 	if swap != iso.Swap {
 		req.Swap = &swap
 	}
-	if req.Name == "" && req.CPUs == nil && req.Memory == nil && req.Swap == nil {
+	disk := strings.ToUpper(f[4].value())
+	if disk == "0" {
+		disk = ""
+	}
+	if disk != iso.Disk {
+		req.Disk = &disk
+	}
+	if req.Name == "" && req.CPUs == nil && req.Memory == nil && req.Swap == nil && req.Disk == nil {
 		p.mode, p.form = isoList, nil
 		return nil
 	}
-	// A new size, or the first swap, replaces the container.
-	replace := req.CPUs != nil || req.Memory != nil || (iso.Swap == "" && swap != "")
+	// A new size, the first swap or a new disk limit replaces the
+	// container.
+	replace := req.CPUs != nil || req.Memory != nil || (iso.Swap == "" && swap != "") || req.Disk != nil
 	name, to := iso.Name, iso.Name
 	if req.Name != "" {
 		to = req.Name
@@ -257,10 +268,13 @@ func (m *Model) saveIsoSettings(iso api.Isolation) tea.Cmd {
 		p.mode, p.form, p.follow = isoList, nil, to
 		done := "renamed " + name + " to " + to + "; its agents kept running"
 		if req.Name == "" {
-			done = to + " has " + isoSize(cpus, f[2].value(), swap) + "; its agents kept running"
+			done = to + " has " + isoSize(cpus, f[2].value(), swap, disk) + "; its agents kept running"
 		}
 		if replace {
 			p.busy = "resizing " + to + "…"
+			if req.Disk != nil {
+				p.busy = "resizing " + to + "… (its VM resizes its home before anything runs; minutes for a big shrink)"
+			}
 			done = to + " resized; sessions and workspaces were kept"
 		}
 		return m.do(done, true, func(ctx context.Context) error {
@@ -272,15 +286,15 @@ func (m *Model) saveIsoSettings(iso api.Isolation) tea.Cmd {
 		return run()
 	}
 	m.confirm = &confirmation{
-		prompt: fmt.Sprintf("resize %s to %s? the container is replaced: running agents restart; sessions are kept (y/n)", name, isoSize(cpus, f[2].value(), swap)),
+		prompt: fmt.Sprintf("resize %s to %s? the container is replaced: running agents restart; sessions are kept (y/n)", name, isoSize(cpus, f[2].value(), swap, disk)),
 		onYes:  run,
 	}
 	return nil
 }
 
-// isoSize is a VM's CPUs, memory and swap; 0 and "" are container's
-// defaults, and no swap.
-func isoSize(cpus int, memory, swap string) string {
+// isoSize is a VM's CPUs, memory, swap and disk limit; 0 and "" are
+// container's defaults, no swap and no limit.
+func isoSize(cpus int, memory, swap, disk string) string {
 	c, mem := "default CPUs", "default memory"
 	if cpus > 0 {
 		c = strconv.Itoa(cpus) + " CPUs"
@@ -291,7 +305,30 @@ func isoSize(cpus int, memory, swap string) string {
 	if swap != "" {
 		mem += ", " + swap + " swap"
 	}
+	if disk != "" {
+		mem += ", " + disk + " disk"
+	}
 	return c + ", " + mem
+}
+
+// isoDisk is how much of its home the Mac holds, of the most it holds:
+// krun isolations only.
+func isoDisk(iso api.Isolation) string {
+	if iso.DiskSize == 0 {
+		return ""
+	}
+	return fmt.Sprintf("  home %s/%s", bytesGiB(iso.DiskUsed), bytesGiB(iso.DiskSize))
+}
+
+func bytesGiB(n int64) string {
+	if n < 1<<30 {
+		return strconv.FormatInt(n>>20, 10) + "M"
+	}
+	g := float64(n) / (1 << 30)
+	if g >= 100 || g == float64(int64(g)) {
+		return strconv.FormatInt(int64(g+0.5), 10) + "G"
+	}
+	return strconv.FormatFloat(g, 'f', 1, 64) + "G"
 }
 
 func (m *Model) renderIsolations(width int) string {
@@ -323,7 +360,7 @@ func (m *Model) renderIsolations(width int) string {
 		default:
 			fence = th.err.Render("fence ✗")
 		}
-		line := fmt.Sprintf("%-14s %s %s  %-24s %-22s env: %s", iso.Name, state, fence, iso.Image, isoSize(iso.CPUs, iso.Memory, iso.Swap), env)
+		line := fmt.Sprintf("%-14s %s %s  %-24s %-22s%s env: %s", iso.Name, state, fence, iso.Image, isoSize(iso.CPUs, iso.Memory, iso.Swap, iso.Disk), isoDisk(iso), env)
 		if i == p.sel {
 			b.WriteString(th.user.Render("› ") + th.title.Render(line) + "\n")
 		} else {

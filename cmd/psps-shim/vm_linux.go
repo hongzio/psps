@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,9 +52,40 @@ func vmInit(args []string) error {
 		writeReplacing("/etc/hosts", hosts)
 	}
 
+	// Commands are served from the first, so the Mac can ask how the start
+	// goes while the disks are readied; they run once they are.
+	ist := &initState{st: vmexec.InitStatus{Doing: "starting"}}
+	l, err := vmexec.Listen(vmexec.Port)
+	if err != nil {
+		return err
+	}
+	srv := &vmexec.Server{Env: os.Environ(), Status: ist.status, Shutdown: func(grace time.Duration) {
+		if grace <= 0 {
+			grace = 10 * time.Second
+		}
+		ist.shutdown(grace)
+	}}
+	go srv.Serve(l)
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sigs
+		ist.shutdown(10 * time.Second)
+	}()
+
+	disks, err := prepareDisks(spec.Disks, ist)
+	if err != nil {
+		return err
+	}
+	var binds []string
 	for _, d := range spec.Disks {
-		if err := mountDisk(d.Device, d.Dir); err != nil {
-			return err
+		if d.Tmp {
+			at, err := mountTmp(d.Dir, ist)
+			if err != nil {
+				// What did not mount stays on the root disk, as before.
+				fmt.Fprintf(os.Stderr, "psps-shim: /tmp and /var/tmp on %s: %v\n", d.Dir, err)
+			}
+			binds = append(binds, at...)
 		}
 	}
 	for _, s := range spec.Shares {
@@ -80,9 +110,6 @@ func vmInit(args []string) error {
 
 	cmd := exec.Command(entry[0], entry[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		return err
-	}
 	var once sync.Once
 	stop := func(grace time.Duration) {
 		once.Do(func() {
@@ -93,28 +120,19 @@ func vmInit(args []string) error {
 			}()
 		})
 	}
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		<-sigs
-		stop(10 * time.Second)
-	}()
-
-	l, err := vmexec.Listen(vmexec.Port)
+	started, err := ist.start(disks, cmd.Start, stop)
 	if err != nil {
-		cmd.Process.Kill()
+		endDisks(spec.Disks, binds)
 		return err
 	}
-	srv := &vmexec.Server{Env: os.Environ(), Shutdown: func(grace time.Duration) {
-		if grace <= 0 {
-			grace = 10 * time.Second
-		}
-		stop(grace)
-	}}
-	go srv.Serve(l)
+	if !started {
+		// Asked to end while the disks were readied.
+		endDisks(spec.Disks, binds)
+		return nil
+	}
 
 	err = cmd.Wait()
-	unix.Sync()
+	endDisks(spec.Disks, binds)
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -187,47 +205,6 @@ func readInitSpec() (vmexec.InitSpec, error) {
 func writeReplacing(path, content string) error {
 	os.Remove(path)
 	return os.WriteFile(path, []byte(content), 0o644)
-}
-
-// mountDisk mounts dev at dir, making an ext4 filesystem on it first when
-// it has never had one: its superblock is all zeroes.
-func mountDisk(dev, dir string) error {
-	blank, err := blankDisk(dev)
-	if err != nil {
-		return err
-	}
-	if blank {
-		out, err := exec.Command("mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=1,lazy_journal_init=1,discard", dev).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("making a filesystem on %s: %w: %s", dev, err, bytes.TrimSpace(out))
-		}
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if err := unix.Mount(dev, dir, "ext4", unix.MS_RELATIME, "discard"); err != nil {
-		return fmt.Errorf("mounting %s at %s: %w", dev, dir, err)
-	}
-	return nil
-}
-
-func blankDisk(dev string) (bool, error) {
-	f, err := os.Open(dev)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	// The primary superblock is the 1024 bytes at 1024.
-	b := make([]byte, 1024)
-	if _, err := f.ReadAt(b, 1024); err != nil {
-		return false, fmt.Errorf("reading %s: %w", dev, err)
-	}
-	for _, c := range b {
-		if c != 0 {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 // mountAll mounts what a chroot needs to run commands in.

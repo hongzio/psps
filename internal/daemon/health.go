@@ -80,6 +80,9 @@ func (m *Manager) probeHealth(ctx context.Context, container string) isoHealth {
 		return isoHealth{at: time.Now(), label: api.HealthStuck,
 			about: fmt.Sprintf("its VM did not answer in %s", m.gate.timeout)}
 	}
+	if doing, busy := m.cli.Preparing(container); busy {
+		return isoHealth{at: time.Now(), label: api.HealthPreparing, about: doing}
+	}
 	pctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
 	start := time.Now()

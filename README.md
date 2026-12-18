@@ -418,6 +418,12 @@ fetches one from a GitHub repository instead (a private one with
   container isolations less than the Mac has in all. A krun VM gives back
   what its guest frees, memory and disk alike. `psps iso migrate NAME`
   moves a container isolation to krun with its volumes.
+- **A Mac out of disk breaks every isolation's disks at once.** Their disks
+  are sparse files, so the Mac holds only what is written, but it can run
+  out: then each VM's writes fail with I/O errors. Cap what an isolation
+  writes (its home, `/tmp` and `/var/tmp`) with `psps iso set NAME --disk
+  100G` (krun): it sets nothing aside, and at the limit only that
+  isolation's writes fail, as on a full disk.
 - **The CLI's own login lives in the VM.** Service credentials stay on the
   Mac, but Claude's account token or Codex's login is in the isolation,
   where the CLI needs it.

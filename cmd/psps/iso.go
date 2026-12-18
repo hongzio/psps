@@ -39,11 +39,12 @@ func isoCmd(p paths.Paths, args []string) error {
 		cpus := fs.Int("cpus", 0, "CPUs for the container (default: container's)")
 		memory := fs.String("memory", "4G", "memory for the container")
 		swap := fs.String("swap", "", "a swap file for the VM, like 8G (empty or 0: none)")
+		disk := fs.String("disk", "", "the most its home and /tmp hold, like 100G (empty: no limit); krun only, and nothing is set aside for it")
 		fence := fs.String("fence", "on", "on: agents start only behind a verified network fence; off: let it reach the Mac and LAN")
 		runtime := fs.String("runtime", isolation.RuntimeKrun, "what runs the VM: krun (libkrun, run by psps; gives freed memory back to the Mac) or container (Apple's; install it yourself)")
 		pos := parse(fs, args[1:])
 		if len(pos) != 1 {
-			return errors.New("usage: psps iso create NAME [--runtime krun|container] [--cpus N] [--memory 4G] [--swap 8G] [--fence off]")
+			return errors.New("usage: psps iso create NAME [--runtime krun|container] [--cpus N] [--memory 4G] [--swap 8G] [--disk 100G] [--fence off]")
 		}
 		if *runtime == isolation.RuntimeContainer && isolation.FindContainer() == "" {
 			fmt.Fprintln(os.Stderr, "warning: Apple's container is not installed, so a container isolation cannot run.")
@@ -52,7 +53,7 @@ func isoCmd(p paths.Paths, args []string) error {
 			return exitCode(1)
 		}
 		fmt.Println("creating isolation", pos[0], "(the first one builds the base image; that takes a few minutes)")
-		iso, err := c.CreateIsolation(ctx, api.CreateIsolation{Name: pos[0], CPUs: *cpus, Memory: *memory, Swap: *swap, Fence: *fence, Runtime: *runtime})
+		iso, err := c.CreateIsolation(ctx, api.CreateIsolation{Name: pos[0], CPUs: *cpus, Memory: *memory, Swap: *swap, Disk: *disk, Fence: *fence, Runtime: *runtime})
 		if err != nil {
 			return err
 		}
@@ -73,7 +74,7 @@ func isoCmd(p paths.Paths, args []string) error {
 			return err
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tSTATE\tRUNTIME\tFENCE\tPROXIES\tSIZE\tCONTAINER\tIMAGE\tENV")
+		fmt.Fprintln(tw, "NAME\tSTATE\tRUNTIME\tFENCE\tPROXIES\tSIZE\tDISK\tCONTAINER\tIMAGE\tENV")
 		short := func(s string) string {
 			if r := []rune(s); len(r) > 60 {
 				return string(r[:59]) + "…"
@@ -85,7 +86,7 @@ func isoCmd(p paths.Paths, args []string) error {
 			if iso.Health != "" {
 				state = iso.Health + " (" + iso.HealthDetail + ")"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", iso.Name, state, orDash(iso.Runtime), short(iso.FenceState), short(iso.Proxies), size(iso.CPUs, iso.Memory, iso.Swap), iso.Container, iso.Image, strings.Join(iso.EnvKeys, ","))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", iso.Name, state, orDash(iso.Runtime), short(iso.FenceState), short(iso.Proxies), size(iso.CPUs, iso.Memory, iso.Swap, iso.Disk), diskUse(iso), iso.Container, iso.Image, strings.Join(iso.EnvKeys, ","))
 		}
 		return tw.Flush()
 
@@ -105,6 +106,7 @@ func isoCmd(p paths.Paths, args []string) error {
 		cpus := fs.Int("cpus", 0, "CPUs for the VM (0: container's default)")
 		memory := fs.String("memory", "", "memory for the VM, like 8G (empty: container's default)")
 		swap := fs.String("swap", "", "a swap file for the VM, like 8G (empty or 0: none)")
+		disk := fs.String("disk", "", "the most its home and /tmp hold, like 100G (empty or 0: no limit); krun only")
 		pos := parse(fs, args[1:])
 		var req api.UpdateIsolation
 		fs.Visit(func(f *flag.Flag) {
@@ -115,23 +117,32 @@ func isoCmd(p paths.Paths, args []string) error {
 				req.Memory = memory
 			case "swap":
 				req.Swap = swap
+			case "disk":
+				req.Disk = disk
 			}
 		})
-		if len(pos) != 1 || (req.CPUs == nil && req.Memory == nil && req.Swap == nil) {
-			return errors.New("usage: psps iso set NAME [--cpus N] [--memory 8G] [--swap 8G]   (a new size, or the first swap, replaces the container: running agents restart; sessions and workspaces are kept. A later swap is turned on in the running VM)")
+		if len(pos) != 1 || (req.CPUs == nil && req.Memory == nil && req.Swap == nil && req.Disk == nil) {
+			return errors.New("usage: psps iso set NAME [--cpus N] [--memory 8G] [--swap 8G] [--disk 100G]   (a new size, the first swap or a new disk limit replaces the container: running agents restart; sessions and workspaces are kept. A later swap is turned on in the running VM)")
 		}
 		was, err := c.Isolation(ctx, pos[0])
 		if err != nil {
 			return err
 		}
+		if req.Disk != nil {
+			fmt.Printf("setting %s's disk limit; its VM resizes its home before anything runs in it, which can take minutes\n", pos[0])
+		}
 		iso, err := c.UpdateIsolation(ctx, pos[0], req)
 		if err != nil {
 			return err
 		}
-		if iso.CPUs != was.CPUs || iso.Memory != was.Memory || (was.Swap == "" && iso.Swap != "") {
-			fmt.Printf("isolation %s now has %s; sessions and workspaces were kept, running agents start again on their next message\n", iso.Name, size(iso.CPUs, iso.Memory, iso.Swap))
+		now := size(iso.CPUs, iso.Memory, iso.Swap, iso.Disk)
+		if iso.CPUs != was.CPUs || iso.Memory != was.Memory || (was.Swap == "" && iso.Swap != "") || iso.Disk != was.Disk {
+			fmt.Printf("isolation %s now has %s; sessions and workspaces were kept, running agents start again on their next message\n", iso.Name, now)
 		} else {
-			fmt.Printf("isolation %s now has %s; the running VM has it already, and its agents carry on\n", iso.Name, size(iso.CPUs, iso.Memory, iso.Swap))
+			fmt.Printf("isolation %s now has %s; the running VM has it already, and its agents carry on\n", iso.Name, now)
+		}
+		if iso.Disk != was.Disk && iso.DiskSize > 0 {
+			fmt.Printf("its home and /tmp hold %s of %s\n", gib(iso.DiskUsed), gib(iso.DiskSize))
 		}
 		return nil
 
@@ -482,9 +493,9 @@ func isoCmd(p paths.Paths, args []string) error {
 	return fmt.Errorf("unknown iso command %q", args[0])
 }
 
-// size is a VM's CPUs, memory and swap; 0 and "" are container's defaults,
-// and no swap.
-func size(cpus int, memory, swap string) string {
+// size is a VM's CPUs, memory, swap and disk limit; 0 and "" are
+// container's defaults, no swap and no limit.
+func size(cpus int, memory, swap, disk string) string {
 	c, m := "default CPUs", "default memory"
 	if cpus > 0 {
 		c = strconv.Itoa(cpus) + " CPUs"
@@ -495,7 +506,31 @@ func size(cpus int, memory, swap string) string {
 	if swap != "" {
 		m += ", " + swap + " swap"
 	}
+	if disk != "" {
+		m += ", " + disk + " disk"
+	}
 	return c + ", " + m
+}
+
+// diskUse is how much of its home the Mac holds, of the most it holds.
+func diskUse(iso api.Isolation) string {
+	if iso.DiskSize == 0 {
+		return "-"
+	}
+	return gib(iso.DiskUsed) + "/" + gib(iso.DiskSize)
+}
+
+// gib is a size in gigabytes, to a tenth below 100; in megabytes below
+// one.
+func gib(n int64) string {
+	if n < 1<<30 {
+		return strconv.FormatInt(n>>20, 10) + "M"
+	}
+	g := float64(n) / (1 << 30)
+	if g >= 100 || g == float64(int64(g)) {
+		return strconv.FormatInt(int64(g+0.5), 10) + "G"
+	}
+	return strconv.FormatFloat(g, 'f', 1, 64) + "G"
 }
 
 // interactive builds argv in the isolation as the agent user, for this

@@ -185,14 +185,24 @@ func tail(path string, n int) string {
 
 // stop asks the VM's main process to end, waits for it up to grace, and
 // then ends the VM itself.
+//
+// A VM still readying its disks is not ended until it has: it ends by
+// itself then, and a resize cut short leaves a filesystem nobody can mount.
 func (k Krun) stop(name string, grace time.Duration) {
 	if !k.running(name) {
 		return
 	}
 	if vmexec.Shutdown(k.execSocket(name), grace, 5*time.Second) == nil {
-		for end := time.Now().Add(grace + 5*time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		end := time.Now().Add(grace + 5*time.Second)
+		for patience := time.Now().Add(krunPrepareMax); time.Now().Before(patience); time.Sleep(100 * time.Millisecond) {
 			if !k.running(name) {
 				return
+			}
+			if time.Now().After(end) {
+				if _, busy := k.preparing(name); !busy {
+					break
+				}
+				end = time.Now().Add(5 * time.Second)
 			}
 		}
 	}
@@ -222,15 +232,28 @@ func (k Krun) remove(name string) error {
 	return os.RemoveAll(k.vmDir(name))
 }
 
-func (k Krun) volumeEnsure(name string) error {
+func (k Krun) volumeEnsure(name string) error { return k.volumeSized(name, 0) }
+
+// volumeSized makes a volume of size bytes (0: krunVolumeSize) unless it
+// is there, and makes one there bigger when it is smaller than that: the
+// file is sparse, so its size sets nothing aside, and its filesystem is
+// grown to it in the VM (vmexec.PlanDisk). A volume is never cut shorter:
+// its filesystem is made smaller inside it instead.
+func (k Krun) volumeSized(name string, size int64) error {
+	if size <= 0 {
+		size = krunVolumeSize
+	}
 	p := k.volume(name)
-	if _, err := os.Stat(p); err == nil {
-		return nil
+	if fi, err := os.Stat(p); err == nil {
+		if fi.Size() >= size {
+			return nil
+		}
+		return os.Truncate(p, size)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	return sparse(p, krunVolumeSize)
+	return sparse(p, size)
 }
 
 func sparse(path string, size int64) error {
@@ -276,10 +299,25 @@ func (k Krun) create(ctx context.Context, s Spec, dns []string) error {
 		return fmt.Errorf("copying the image's root: %w", err)
 	}
 	home, state := HomeVolume(s.Container), StateVolume(s.Container)
-	for _, v := range []string{home, state} {
-		if err := k.volumeEnsure(v); err != nil {
-			return err
+	if err := k.volumeSized(home, s.Disk); err != nil {
+		return err
+	}
+	if err := k.volumeEnsure(state); err != nil {
+		return err
+	}
+	// A home whose filesystem is to change size waits for the VM to have
+	// changed it, so what asked for it hears how that went; only a shim
+	// that knows how is asked.
+	plan, err := k.homePlan(s.Container, s.Disk)
+	if err != nil {
+		return err
+	}
+	if plan.Resize && !shimproto.AtLeast(img.Shim, shimproto.DiskVersion) {
+		if s.Disk != 0 {
+			return fmt.Errorf("image %s cannot resize a disk: psps iso upgrade first, which moves the isolation onto one that can", s.Image)
 		}
+		// No limit asked: its shim mounts the home as it is, as before.
+		plan.Resize = false
 	}
 	mem := uint64(krunDefaultMemory)
 	if s.Memory != "" {
@@ -293,7 +331,7 @@ func (k Krun) create(ctx context.Context, s Spec, dns []string) error {
 	}
 	init := vmexec.InitSpec{
 		DNS:        []string{krun.GatewayIP},
-		Disks:      []vmexec.InitDisk{{Device: "/dev/vdb", Dir: AgentHome}, {Device: "/dev/vdc", Dir: StateRoot(s.Container)}},
+		Disks:      []vmexec.InitDisk{{Device: "/dev/vdb", Dir: AgentHome, Size: s.Disk, Tmp: true}, {Device: "/dev/vdc", Dir: StateRoot(s.Container)}},
 		Entrypoint: img.Entrypoint,
 	}
 	initDir := filepath.Join(dir, "init")
@@ -318,7 +356,13 @@ func (k Krun) create(ctx context.Context, s Spec, dns []string) error {
 	if err := writeJSON(k.specFile(s.Container), s); err != nil {
 		return err
 	}
-	return k.start(ctx, s.Container)
+	if err := k.start(ctx, s.Container); err != nil {
+		return err
+	}
+	if plan.Resize {
+		return k.awaitResize(ctx, s.Container, plan.Size)
+	}
+	return nil
 }
 
 // krunShares are a VM's shared directories: psps's own init directory, as

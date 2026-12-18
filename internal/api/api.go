@@ -45,12 +45,20 @@ type Isolation struct {
 	// Accounts names the account each agent CLI uses, by CLI; a CLI with
 	// none uses a login made inside the isolation.
 	Accounts map[driver.Kind]string `json:"accounts,omitempty"`
+	// DiskSize is how much its home holds at most, in bytes, and DiskUsed
+	// how much of it the Mac holds: krun isolations only, read from the
+	// volume on the Mac. DiskSize is the limit once the VM has applied it.
+	DiskSize int64 `json:"disk_size,omitempty"`
+	DiskUsed int64 `json:"disk_used,omitempty"`
 }
 
 // What keeps a running isolation from working (Isolation.Health).
 const (
 	HealthMemoryFull = "memory full"
 	HealthStuck      = "not answering"
+	// HealthPreparing is a VM readying its disks before anything runs in
+	// it: a resize takes minutes. It is busy, not stuck.
+	HealthPreparing = "preparing its disks"
 )
 
 type CreateIsolation struct {
@@ -59,6 +67,10 @@ type CreateIsolation struct {
 	Memory string `json:"memory,omitempty"`
 	// Swap is a swap file for the VM, like 8G; "" or "0" is none.
 	Swap string `json:"swap,omitempty"`
+	// Disk is the most its home holds, /tmp and /var/tmp with it, like 100G;
+	// "" or "0" is no limit.
+	// krun only.
+	Disk string `json:"disk,omitempty"`
 	// Fence is "on" (default) or "off".
 	Fence string `json:"fence,omitempty"`
 	// Runtime is what runs the VM: "krun" (libkrun, run by psps; the
@@ -81,12 +93,17 @@ type MigrateIsolation struct {
 // and start again on their next message; sessions and workspaces are kept.
 // A new swap is turned on in the running VM, but the first one an
 // isolation gets replaces the container too: swapon needs a capability
-// psps gives only a container with swap.
+// psps gives only a container with swap. A new disk limit replaces the
+// container as a new size does, and its VM resizes its home before
+// anything runs in it; the answer waits for that, which takes minutes when
+// a shrink moves much. A shrink is refused, before anything changes, when
+// the home holds too much for it or the Mac has no room for what it moves.
 type UpdateIsolation struct {
 	Name   string  `json:"name,omitempty"`
 	CPUs   *int    `json:"cpus,omitempty"`
 	Memory *string `json:"memory,omitempty"`
 	Swap   *string `json:"swap,omitempty"`
+	Disk   *string `json:"disk,omitempty"`
 }
 
 // SetEnv sets (non-nil) or removes (nil) isolation environment entries.

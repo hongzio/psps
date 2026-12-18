@@ -40,10 +40,18 @@ type InitSpec struct {
 	Entrypoint []string    `json:"entrypoint"`
 }
 
-// InitDisk is an ext4 disk mounted at Dir, made on its first use.
+// InitDisk is an ext4 disk mounted at Dir, made on its first use. Size is
+// the most its filesystem holds, in bytes: 0 is the whole disk. vm-init
+// checks it before mounting it when it was not left clean, and resizes it
+// to Size when it is another (PlanDisk): a shim from before
+// shimproto.DiskVersion does neither and fills the disk. Tmp puts /tmp and
+// /var/tmp on it, so that its Size holds them too; a shim from before
+// shimproto.DiskVersion leaves them on the root disk.
 type InitDisk struct {
 	Device string `json:"device"`
 	Dir    string `json:"dir"`
+	Size   int64  `json:"size,omitempty"`
+	Tmp    bool   `json:"tmp,omitempty"`
 }
 
 // InitShare is a folder of the Mac's, by its virtiofs tag.

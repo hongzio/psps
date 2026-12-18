@@ -2,6 +2,7 @@ package vmexec
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,9 @@ type Server struct {
 	// Shutdown ends the VM's main process, giving it grace; it returns at
 	// once.
 	Shutdown func(grace time.Duration)
+	// Status is how the VM's start goes; nil is ready from the first.
+	// Commands are refused until it is Ready.
+	Status func() InitStatus
 }
 
 // Listen listens on the vsock port.
@@ -106,8 +110,17 @@ func (s *Server) handle(c net.Conn) {
 		s.Shutdown(time.Duration(req.Grace) * time.Second)
 		fw.Frame(FrameExit, EncodeExit(0))
 		return
+	case req.Status:
+		b, _ := json.Marshal(s.status())
+		fw.Frame(FrameStdout, b)
+		fw.Frame(FrameExit, EncodeExit(0))
+		return
 	case len(req.Argv) == 0:
 		fw.Frame(FrameError, []byte("no command"))
+		return
+	}
+	if st := s.status(); !st.Ready {
+		fw.Frame(FrameError, []byte("the VM is not ready yet: "+st.Doing))
 		return
 	}
 	code, err := s.run(req, r, fw)
@@ -116,6 +129,13 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 	fw.Frame(FrameExit, EncodeExit(code))
+}
+
+func (s *Server) status() InitStatus {
+	if s.Status == nil {
+		return InitStatus{Ready: true}
+	}
+	return s.Status()
 }
 
 // outputGrace is how long a command's output is still read after it

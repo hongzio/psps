@@ -40,6 +40,11 @@ type Isolation struct {
 	Memory    string `json:"memory,omitempty"`
 	// Swap is the size of the swap file the VM gets, like 8G; "" is none.
 	Swap string `json:"swap,omitempty"`
+	// Disk is the most its home volume holds (/tmp and /var/tmp are on it
+	// too), like 100G; "" is no limit
+	// but the volume's own size. Nothing is set aside for it: the volume
+	// is a sparse file, so the Mac holds only what is written.
+	Disk string `json:"disk,omitempty"`
 	// Network is the isolation's own container network; "" is the shared
 	// default network an isolation created before the fence existed is on.
 	Network string `json:"network,omitempty"`
@@ -235,6 +240,7 @@ var added = []struct{ table, column, def string }{
 	{"kanban_cards", "num", "INTEGER NOT NULL DEFAULT 0"},
 	{"outbox", "images", "TEXT NOT NULL DEFAULT ''"},
 	{"todos", "self", "INTEGER NOT NULL DEFAULT 0"},
+	{"isolations", "disk", "TEXT NOT NULL DEFAULT ''"},
 }
 
 func hasColumn(db interface {
@@ -415,19 +421,19 @@ func (s *Store) PutIsolation(iso Isolation) error {
 	if iso.Fence == "" {
 		iso.Fence = "on"
 	}
-	_, err := s.db.Exec(`INSERT INTO isolations (id, name, container, image, cpus, memory, env, created_at, network, fence, swap)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.Exec(`INSERT INTO isolations (id, name, container, image, cpus, memory, env, created_at, network, fence, swap, disk)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, container=excluded.container, image=excluded.image,
 			cpus=excluded.cpus, memory=excluded.memory, env=excluded.env,
-			network=excluded.network, fence=excluded.fence, swap=excluded.swap`,
-		iso.ID, iso.Name, iso.Container, iso.Image, iso.CPUs, iso.Memory, string(env), ts(iso.CreatedAt), iso.Network, iso.Fence, iso.Swap)
+			network=excluded.network, fence=excluded.fence, swap=excluded.swap, disk=excluded.disk`,
+		iso.ID, iso.Name, iso.Container, iso.Image, iso.CPUs, iso.Memory, string(env), ts(iso.CreatedAt), iso.Network, iso.Fence, iso.Swap, iso.Disk)
 	return err
 }
 
 func scanIsolation(row interface{ Scan(...any) error }) (Isolation, error) {
 	var iso Isolation
 	var env, created string
-	err := row.Scan(&iso.ID, &iso.Name, &iso.Container, &iso.Image, &iso.CPUs, &iso.Memory, &env, &created, &iso.Network, &iso.Fence, &iso.Swap)
+	err := row.Scan(&iso.ID, &iso.Name, &iso.Container, &iso.Image, &iso.CPUs, &iso.Memory, &env, &created, &iso.Network, &iso.Fence, &iso.Swap, &iso.Disk)
 	if errors.Is(err, sql.ErrNoRows) {
 		return iso, ErrNotFound
 	}
@@ -436,7 +442,7 @@ func scanIsolation(row interface{ Scan(...any) error }) (Isolation, error) {
 	return iso, err
 }
 
-const isolationCols = `id, name, container, image, cpus, memory, env, created_at, network, fence, swap`
+const isolationCols = `id, name, container, image, cpus, memory, env, created_at, network, fence, swap, disk`
 
 // Isolation is the isolation with that ID.
 func (s *Store) Isolation(id string) (Isolation, error) {

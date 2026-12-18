@@ -207,6 +207,13 @@ type fakeContainers struct {
 	// makes container fail.
 	shares      map[string][]isolation.Mount
 	refuseShare string
+	// diskChecks are the CheckDisks, as "container image bytes", and
+	// refuseDisk what they answer; diskFail what Create says of a home it
+	// cannot make diskFailAt bytes: the VM runs all the same.
+	diskChecks []string
+	refuseDisk error
+	diskFail   *isolation.DiskError
+	diskFailAt int64
 	// evalResets are the EvalResets, as "container wipe".
 	evalResets []string
 	// killed are the containers Kill ended.
@@ -329,10 +336,17 @@ func (f *fakeContainers) Create(_ context.Context, spec isolation.Spec) error {
 	if swap {
 		c += " swap"
 	}
+	if spec.Disk != 0 {
+		c += fmt.Sprintf(" disk=%dG", spec.Disk>>30)
+	}
 	for _, m := range mounts {
 		c += fmt.Sprintf(" %s:%s:ro=%v", m.Source, m.Target, m.ReadOnly)
 	}
 	f.created = append(f.created, c)
+	var diskFail *isolation.DiskError
+	if f.diskFail != nil && spec.Disk == f.diskFailAt {
+		diskFail = f.diskFail
+	}
 	refused := f.refuse != "" && memory == f.refuse
 	for _, m := range mounts {
 		if f.refuseShare != "" && m.Source == f.refuseShare {
@@ -350,7 +364,26 @@ func (f *fakeContainers) Create(_ context.Context, spec isolation.Spec) error {
 	if refused {
 		return fmt.Errorf("container: cannot give a VM %s", memory)
 	}
-	return f.boot(name)
+	if err := f.boot(name); err != nil {
+		return err
+	}
+	if diskFail != nil {
+		return diskFail
+	}
+	return nil
+}
+
+func (f *fakeContainers) DiskUsage(string) (isolation.DiskUsage, bool) {
+	return isolation.DiskUsage{}, false
+}
+
+func (f *fakeContainers) Preparing(string) (string, bool) { return "", false }
+
+func (f *fakeContainers) CheckDisk(_ context.Context, container, image string, want int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.diskChecks = append(f.diskChecks, fmt.Sprintf("%s %s %d", container, image, want))
+	return f.refuseDisk
 }
 
 func (f *fakeContainers) Mounts(_ context.Context, name string) ([]isolation.Mount, error) {

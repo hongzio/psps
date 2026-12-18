@@ -92,6 +92,7 @@ bin/psps iso upgrade dev                  # after a psps upgrade: new image, sam
 bin/psps iso migrate dev                  # a container isolation to krun, same volumes
 bin/psps iso set dev --memory 8G --cpus 6  # resize: a new container, same volumes
 bin/psps iso set dev --swap 8G            # a swap file in the VM (0: none)
+bin/psps iso set dev --disk 100G          # the most its home and /tmp hold (krun; 0: no limit)
 bin/psps iso rename dev work              # agents keep running
 bin/psps iso verify dev                   # measure the fence, the proxies, the mounts
 bin/psps agent new --iso dev --kind codex "fix the flaky test"
@@ -540,7 +541,8 @@ one to ask, so it does not.
   on, each time the container starts and when the swap changes. `swapon`
   needs CAP_SYS_ADMIN, which psps gives only the container of an isolation
   with swap, so its first swap replaces the container; a later one, or none,
-  is set in the running VM.
+  is set in the running VM. A disk limit (`--disk`, krun only) replaces it
+  too: its VM resizes its home as it starts (Disk limits, below).
 - An agent likewise has a key psps gives it (`77b17c2c`), which its
   workspace, log and history are named after, and an ID it goes by: yours
   (`--id`, `psps agent id`, the TUI's `i`, the web's Name & ID), or else an
@@ -586,6 +588,86 @@ it). A container isolation can move to krun later (Moving to krun, below):
 
 Both run the same image, the same shim and the same agents, and everything
 else (proxies, forwards, jobs, shares) is the same for both.
+
+### Disk limits
+
+A krun isolation's disks are sparse files, so the Mac holds what its VM
+writes and takes back what it deletes (discard). Nothing kept one
+isolation from filling the Mac's disk, and a Mac out of space fails
+*every* VM's writes with I/O errors, which corrupts their filesystems at
+once. A disk limit caps one isolation's home, where its workspaces,
+sessions and caches live, and its `/tmp` and `/var/tmp`, which are on the
+home volume too (below):
+
+```sh
+psps iso create work --disk 100G
+psps iso set work --disk 150G     # bigger or smaller; 0 or "": no limit
+psps iso ls                       # DISK: what the Mac holds of its home / the most it holds
+```
+
+- **A limit sets nothing aside.** It is the size of the home's filesystem;
+  the file stays sparse, so what the isolation does not use stays the
+  Mac's. At the limit its writes fail as on a full disk (`No space left on
+  device`), which hurts nothing else, and `df` in the VM shows it. ext4
+  keeps 5% for root, so agents get 95% of it.
+- **The home, `/tmp` and `/var/tmp`: all an agent can write.** The rest of
+  the root disk, the image's files, has its own ceiling, 64G; agents cannot
+  write there (no sudo in the VM), and the state volume is root's. The
+  limits of all isolations together may still be more than the Mac has
+  free: a limit
+  keeps one isolation from filling the Mac, not the Mac from filling.
+  Shared folders are not the home either: what is written to a read-write
+  share goes straight to the folder on the Mac, with no limit, and is not
+  in `psps iso ls`'s DISK.
+- **A new limit replaces the VM**, as a new size does, and the new VM
+  resizes its home before anything runs in it. Growing takes seconds.
+  Shrinking makes resize2fs move what lies past the new end inside it,
+  then gives the rest back to the Mac: minutes for tens of gigabytes,
+  which `psps iso set` waits for (the TUI and the web say so). Meanwhile
+  `psps iso ls` says *preparing its disks*, and stopping the VM waits for
+  the resize to finish: one cut short leaves a filesystem nobody can
+  mount, which is why `psps iso kill` should be the last resort then.
+- **A shrink is refused before anything changes** when the home holds more
+  than 90% of the new limit, when resize2fs says it can make it no smaller
+  (`resize2fs -P`, which is cautious), or when the Mac has less free than
+  what the shrink moves plus 5G: what is moved is held twice until the
+  shrink lets go of where it was. Delete what the home holds first, or give
+  it more.
+- **One the VM could not make** (resize2fs refused, or the check before it
+  found errors it fixes only when asked) leaves the isolation running on
+  its home as it was, with the limit it had, and says why.
+- **It needs an image whose shim resizes disks**: an isolation made
+  before is refused until `psps iso upgrade NAME`. A new isolation's home
+  is made at its limit on first boot, by any image.
+
+#### /tmp and /var/tmp
+
+A krun VM's `/tmp` and `/var/tmp` are on its home volume, in `~/.psps/tmp`
+and `~/.psps/var-tmp` (root's, mounted over them), so that what is left
+there counts against the isolation's limit and the Mac gets it back when it
+is deleted. `/tmp` is emptied when it was before, on the root disk: when
+the VM is made anew, not when it restarts.
+
+| What happens to the VM | `/tmp` | `/var/tmp` |
+|---|---|---|
+| `psps iso start`, the daemon starting a stopped VM, a restart after `psps iso kill`, the Mac restarting | kept | kept |
+| `psps iso upgrade`, `psps iso set` (a size, the first swap, a disk limit), `psps iso migrate`, a share added or removed, a VM whose directory is gone | emptied | kept |
+
+The VM's root disk is copied from the image whenever it is made anew;
+`/etc/psps-shim.booted` on it says it has been booted from, and the
+first start without it empties `/tmp`. Something an agent left at
+`~/.psps` that is not root's directory is moved aside
+(`~/.psps.moved-TIME`), never followed. Container isolations keep both on
+their root disk, and a krun image from before shim 9 does too until
+`psps iso upgrade`.
+
+The same shim also checks a disk before mounting it when it was not left
+clean (`e2fsck -p`: a volume without a journal, as one moved from
+container has, after its VM was killed), and unmounts its disks when the VM
+stops, so that it was. What a check could not fix shows in its console
+log (`~/.local/share/psps/krun/vms/CONTAINER/console.log`); fix it with the
+isolation stopped, `e2fsck -f -y` on its volume on the Mac
+(`brew install e2fsprogs`).
 
 ### Moving to krun
 

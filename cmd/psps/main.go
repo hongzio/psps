@@ -34,10 +34,10 @@ const usage = `psps — run coding agents in isolated containers
   sudo psps pf uninstall
   psps pf status [-v]
 
-  psps iso create NAME [--runtime krun|container] [--cpus N] [--memory 4G] [--swap 8G] [--fence off]
+  psps iso create NAME [--runtime krun|container] [--cpus N] [--memory 4G] [--swap 8G] [--disk 100G] [--fence off]
   psps iso ls
   psps iso rename NAME NEW-NAME     nothing else changes; agents keep running
-  psps iso set NAME [--cpus N] [--memory 8G] [--swap 8G]   resize the VM (replaces the container, keeping volumes) or set its swap
+  psps iso set NAME [--cpus N] [--memory 8G] [--swap 8G] [--disk 100G]   resize the VM (replaces the container, keeping volumes), set its swap or the most its home and /tmp hold (krun)
   psps iso upgrade NAME         move onto the current base image, keeping volumes
   psps iso migrate NAME [--runtime krun] [--purge]   move a container isolation to krun, keeping volumes
   psps iso rm NAME [--purge]

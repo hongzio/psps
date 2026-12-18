@@ -27,6 +27,9 @@ type Request struct {
 	Ping     bool `json:"ping,omitempty"`
 	Shutdown bool `json:"shutdown,omitempty"`
 	Grace    int  `json:"grace,omitempty"`
+	// Status asks how the VM's start goes: a FrameStdout of InitStatus,
+	// then FrameExit. Commands run only once it is Ready.
+	Status bool `json:"status,omitempty"`
 
 	Argv    []string `json:"argv,omitempty"`
 	Env     []string `json:"env,omitempty"`

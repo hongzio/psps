@@ -111,14 +111,17 @@ func StateVolume(container string) string { return container + "-state" }
 
 // Spec is an isolation's VM as Create makes it.
 type Spec struct {
-	Container string  `json:"container"`
-	Image     string  `json:"image"`
-	CPUs      int     `json:"cpus,omitempty"`
-	Memory    string  `json:"memory,omitempty"`
-	Swap      bool    `json:"swap,omitempty"`
-	Network   string  `json:"network,omitempty"`
-	Fence     bool    `json:"fence"`
-	Mounts    []Mount `json:"mounts,omitempty"`
+	Container string `json:"container"`
+	Image     string `json:"image"`
+	CPUs      int    `json:"cpus,omitempty"`
+	Memory    string `json:"memory,omitempty"`
+	Swap      bool   `json:"swap,omitempty"`
+	// Disk is the most a krun VM's home volume holds, in bytes; 0 is the
+	// volume's own size (DiskBytes).
+	Disk    int64   `json:"disk,omitempty"`
+	Network string  `json:"network,omitempty"`
+	Fence   bool    `json:"fence"`
+	Mounts  []Mount `json:"mounts,omitempty"`
 }
 
 // Create starts container afresh for its isolation. Its

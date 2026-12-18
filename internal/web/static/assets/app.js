@@ -187,7 +187,7 @@ const S = {
   accountKinds: [],
   // The New isolation form: what is typed, the one being created, and why
   // the last one was not.
-  isoDraft: { name: '', memory: '4G', swap: '', fence: true, runtime: 'krun' },
+  isoDraft: { name: '', memory: '4G', swap: '', disk: '', fence: true, runtime: 'krun' },
   acctDraft: { name: '', kind: null, secret: '' },
   isoCreating: null,
   isoCreateError: null,
@@ -5159,7 +5159,8 @@ function isoOverview(i) {
       ['Network fence', i.fence_state === 'verified' ? 'Verified' : i.fence_state === 'off' ? 'Off: it reaches the Mac and the LAN' : cap(i.fence_state)],
       i.proxies && i.proxies !== 'up' ? ['Proxies', i.proxies] : null,
       ['Image', h('code', null, i.image)],
-      ['CPUs, memory', isoSize(i.cpus, i.memory, i.swap)],
+      ['CPUs, memory', isoSize(i.cpus, i.memory, i.swap, i.disk)],
+      i.disk_size ? ['Home', `${fmtGiB(i.disk_used)} of ${fmtGiB(i.disk_size)} used${i.disk ? '' : ' (no limit)'}`] : null,
       ['Network', h('code', null, i.network || 'default')],
     ])),
     block(`Agents · ${agents.length}`, agents.length
@@ -5425,7 +5426,8 @@ function isoSettings(i) {
   const key = `settings:${i.name}`
   return [
     block('Name and size', S.openForm === key ? isoSettingsForm(i) : [
-      kv([['Name', i.name], ['CPUs', i.cpus ? String(i.cpus) : 'container’s default'], ['Memory', i.memory || 'container’s default'], ['Swap', i.swap || 'none']]),
+      kv([['Name', i.name], ['CPUs', i.cpus ? String(i.cpus) : 'container’s default'], ['Memory', i.memory || 'container’s default'], ['Swap', i.swap || 'none'],
+        ['Disk', i.disk ? `${i.disk}, the most its home and /tmp hold` : 'no limit']]),
       h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => openForm(key) }, 'Edit')),
     ]),
     block('Delete', h('p', { class: 'note' }, 'The isolation and its container go; its volumes are kept.'),
@@ -5490,6 +5492,7 @@ function newIsolationView() {
   const name = h('input', { placeholder: 'name', autocomplete: 'off', value: d.name, disabled: busy })
   const memory = h('input', { value: d.memory, disabled: busy })
   const swap = h('input', { value: d.swap, placeholder: 'none', autocomplete: 'off', disabled: busy })
+  const disk = h('input', { value: d.disk, placeholder: 'no limit', autocomplete: 'off', disabled: busy })
   const fence = h('input', { type: 'checkbox', checked: d.fence, disabled: busy })
   const runtime = dropdown([
     { value: 'krun', label: 'krun (libkrun; gives freed memory back to the Mac)' },
@@ -5499,6 +5502,7 @@ function newIsolationView() {
   name.addEventListener('input', () => { d.name = name.value })
   memory.addEventListener('input', () => { d.memory = memory.value })
   swap.addEventListener('input', () => { d.swap = swap.value })
+  disk.addEventListener('input', () => { d.disk = disk.value })
   fence.addEventListener('change', () => { d.fence = fence.checked })
   const create = h('button', { class: 'btn primary', disabled: busy },
     busy ? `Creating ${S.isoCreating}… (building its image first when psps has changed)` : 'Create isolation')
@@ -5510,8 +5514,8 @@ function newIsolationView() {
     renderIsolations()
     let made = false
     try {
-      await api('POST', '/v1/isolations', { name: n, memory: d.memory.trim(), swap: d.swap.trim(), fence: d.fence ? 'on' : 'off', runtime: d.runtime })
-      S.isoDraft = { name: '', memory: '4G', swap: '', fence: true, runtime: d.runtime }
+      await api('POST', '/v1/isolations', { name: n, memory: d.memory.trim(), swap: d.swap.trim(), disk: d.disk.trim(), fence: d.fence ? 'on' : 'off', runtime: d.runtime })
+      S.isoDraft = { name: '', memory: '4G', swap: '', disk: '', fence: true, runtime: d.runtime }
       toast(`Isolation ${n} created`)
       made = true
     } catch (x) {
@@ -5533,7 +5537,8 @@ function newIsolationView() {
       h('div', { class: 'field' }, h('label', null, 'Name'), name),
       h('div', { class: 'field' }, h('label', null, 'Runtime'), runtime),
       h('div', { class: 'field' }, h('label', null, 'Memory'), memory),
-      h('div', { class: 'field' }, h('label', null, 'Swap'), swap, h('span', { class: 'hint' }, 'Like 8G, a swap file in the VM. Empty: none.'))),
+      h('div', { class: 'field' }, h('label', null, 'Swap'), swap, h('span', { class: 'hint' }, 'Like 8G, a swap file in the VM. Empty: none.')),
+      h('div', { class: 'field' }, h('label', null, 'Disk'), disk, h('span', { class: 'hint' }, 'Like 100G, the most its home and /tmp hold (krun). Nothing is set aside: what it does not use stays the Mac’s. Empty: no limit.'))),
     h('label', { class: 'check' }, fence, 'Network fence (agents start only behind a verified fence)'),
     S.isoCreateError ? h('p', { class: 'form-error' }, S.isoCreateError) : null,
     h('div', { class: 'actions' }, create),
@@ -5553,20 +5558,30 @@ function noKernel() {
   })
 }
 
-// isoSize is a VM's CPUs, memory and swap; none set is container's
-// default, and no swap.
-function isoSize(cpus, memory, swap) {
-  return `${cpus ? cpus + ' CPUs' : 'default CPUs'}, ${memory || 'default memory'}${swap ? `, ${swap} swap` : ''}`
+// isoSize is a VM's CPUs, memory, swap and disk limit; none set is
+// container's default, no swap and no limit.
+function isoSize(cpus, memory, swap, disk) {
+  return `${cpus ? cpus + ' CPUs' : 'default CPUs'}, ${memory || 'default memory'}${swap ? `, ${swap} swap` : ''}${disk ? `, ${disk} disk` : ''}`
 }
 
-// isoSettingsForm renames an isolation, resizes its VM or sets its swap. A
-// new name, or a later swap, goes straight through; a new size or the
-// first swap replaces the container, so it asks first.
+// fmtGiB is a size in gigabytes, to a tenth below 100; in megabytes below
+// one.
+function fmtGiB(n) {
+  if ((n || 0) < 2 ** 30) return `${Math.floor((n || 0) / 2 ** 20)}M`
+  const g = n / 2 ** 30
+  return `${g >= 100 || Number.isInteger(g) ? Math.round(g) : g.toFixed(1)}G`
+}
+
+// isoSettingsForm renames an isolation, resizes its VM or sets its swap or
+// disk limit. A new name, or a later swap, goes straight through; a new
+// size, the first swap or a new disk limit replaces the container, so it
+// asks first.
 function isoSettingsForm(i) {
   const name = h('input', { value: i.name, autocomplete: 'off' })
   const cpus = h('input', { value: i.cpus ? String(i.cpus) : '', inputmode: 'numeric', placeholder: 'default', autocomplete: 'off' })
   const memory = h('input', { value: i.memory || '', placeholder: 'default', autocomplete: 'off' })
   const swap = h('input', { value: i.swap || '', placeholder: 'none', autocomplete: 'off' })
+  const disk = h('input', { value: i.disk || '', placeholder: 'no limit', autocomplete: 'off' })
   const err = h('p', { class: 'form-error' })
   const save = h('button', { class: 'btn primary' }, 'Save')
   save.addEventListener('click', async () => {
@@ -5582,15 +5597,19 @@ function isoSettingsForm(i) {
     if (m !== (i.memory || '')) body.memory = m
     const sw = swap.value.trim() === '0' ? '' : swap.value.trim()
     if (sw !== (i.swap || '')) body.swap = sw
+    const dk = disk.value.trim() === '0' ? '' : disk.value.trim().toUpperCase()
+    if (dk !== (i.disk || '')) body.disk = dk
     if (!Object.keys(body).length) { closeForm(); return }
-    const resize = 'cpus' in body || 'memory' in body || (!i.swap && sw !== '')
+    const resize = 'cpus' in body || 'memory' in body || (!i.swap && sw !== '') || 'disk' in body
     if (resize && !await ask({
-      title: `Resize ${i.name} to ${isoSize(c, m, sw)}?`,
-      body: 'The container is replaced: running agents restart. Sessions and workspaces are kept.',
+      title: `Resize ${i.name} to ${isoSize(c, m, sw, dk)}?`,
+      body: 'disk' in body
+        ? 'The container is replaced: running agents restart. Its VM resizes its home before anything runs in it, which takes minutes for a big shrink. Sessions and workspaces are kept.'
+        : 'The container is replaced: running agents restart. Sessions and workspaces are kept.',
       ok: 'Resize',
     })) return
     save.disabled = true
-    save.textContent = resize ? 'Resizing…' : 'Saving…'
+    save.textContent = resize ? ('disk' in body ? 'Resizing… (its home too)' : 'Resizing…') : 'Saving…'
     try {
       const v = await api('PATCH', `/v1/isolations/${enc(i.name)}`, body)
       S.openForm = null
@@ -5600,7 +5619,7 @@ function isoSettingsForm(i) {
         history.replaceState(null, '', isoHash(v.name, S.isoTab))
         S.routed = location.hash
       }
-      toast(!resize ? (body.name ? `${i.name} is now ${v.name}; its agents kept running` : `${v.name} has ${isoSize(v.cpus, v.memory, v.swap)}; its agents kept running`)
+      toast(!resize ? (body.name ? `${i.name} is now ${v.name}; its agents kept running` : `${v.name} has ${isoSize(v.cpus, v.memory, v.swap, v.disk)}; its agents kept running`)
         : body.name ? `${i.name} is now ${v.name}, resized; sessions and workspaces were kept`
           : `${v.name} resized; sessions and workspaces were kept`)
       await refreshIsolations()
@@ -5618,7 +5637,8 @@ function isoSettingsForm(i) {
     h('div', { class: 'row spaced' },
       h('div', { class: 'field' }, h('label', null, 'CPUs'), cpus),
       h('div', { class: 'field' }, h('label', null, 'Memory'), memory, h('span', { class: 'hint' }, 'Like 8G. A new size replaces the container.')),
-      h('div', { class: 'field' }, h('label', null, 'Swap'), swap, h('span', { class: 'hint' }, 'Like 8G. The first replaces the container; later ones go on in the running VM.'))),
+      h('div', { class: 'field' }, h('label', null, 'Swap'), swap, h('span', { class: 'hint' }, 'Like 8G. The first replaces the container; later ones go on in the running VM.')),
+      h('div', { class: 'field' }, h('label', null, 'Disk'), disk, h('span', { class: 'hint' }, 'Like 100G, the most its home and /tmp hold (krun). Nothing is set aside. A shrink is refused while they hold too much for it.'))),
     err,
     h('div', { class: 'actions' }, save, h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
 }

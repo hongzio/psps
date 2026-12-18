@@ -2,6 +2,7 @@ package vmexec
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -102,6 +103,43 @@ func Dial(socket string, timeout time.Duration) (net.Conn, error) {
 // Ping asks the VM behind socket whether it answers, within timeout.
 func Ping(socket string, timeout time.Duration) error {
 	return simple(socket, Request{Ping: true}, timeout)
+}
+
+// ErrNoStatus is a VM that says nothing of its start: its shim is from
+// before shimproto.DiskVersion, and it is ready once it answers.
+var ErrNoStatus = errors.New("vmexec: this VM says nothing of how its start goes")
+
+// Status asks the VM behind socket how its start goes, within timeout.
+func Status(socket string, timeout time.Duration) (InitStatus, error) {
+	var st InitStatus
+	c, err := Dial(socket, timeout)
+	if err != nil {
+		return st, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(timeout))
+	if err := WriteRequest(c, Request{Status: true}); err != nil {
+		return st, err
+	}
+	var out []byte
+	for {
+		t, p, err := ReadFrame(c)
+		if err != nil {
+			return st, fmt.Errorf("the VM did not answer: %w", err)
+		}
+		switch t {
+		case FrameStdout:
+			out = append(out, p...)
+		case FrameExit:
+			if err := json.Unmarshal(out, &st); err != nil {
+				return st, fmt.Errorf("vmexec: status: %w", err)
+			}
+			return st, nil
+		case FrameError:
+			// An older shim takes the request for a command with none.
+			return st, ErrNoStatus
+		}
+	}
 }
 
 // Shutdown asks the VM to end its main process, giving it grace to, and

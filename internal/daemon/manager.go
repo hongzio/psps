@@ -92,12 +92,19 @@ type Containers interface {
 	// RuntimeAvailable says why isolations of a runtime cannot run here,
 	// or nil.
 	RuntimeAvailable(runtime string) error
+	// A krun isolation's home: how big it is and how much the Mac holds
+	// of it; whether its VM is readying it (a resize) before anything
+	// runs; and why it cannot be resized to a limit (isolation/disk.go).
+	DiskUsage(container string) (isolation.DiskUsage, bool)
+	Preparing(container string) (string, bool)
+	CheckDisk(ctx context.Context, container, image string, want int64) error
 }
 
 // specOf is iso's VM as Create makes it, with the Mac's folders mounts.
 func specOf(iso store.Isolation, mounts []isolation.Mount) isolation.Spec {
+	disk, _ := isolation.DiskBytes(iso.Disk)
 	return isolation.Spec{Container: iso.Container, Image: iso.Image, CPUs: iso.CPUs, Memory: iso.Memory,
-		Swap: iso.Swap != "", Network: iso.Network, Fence: iso.Fence != "off", Mounts: mounts}
+		Swap: iso.Swap != "", Disk: disk, Network: iso.Network, Fence: iso.Fence != "off", Mounts: mounts}
 }
 
 // runtimeAvailable says why isolations of rt cannot be made here.
@@ -564,8 +571,18 @@ func (m *Manager) ensureIsolation(ctx context.Context, id string) (*shim.Client,
 	st.mu.Unlock()
 	answered := false
 	deadline := time.Now().Add(60 * time.Second)
+	told := false
 	for !answered && time.Now().Before(deadline) && ctx.Err() == nil {
 		if answered = ping(); !answered {
+			// A VM readying its disks runs nothing until it has, which
+			// a resize makes minutes: it is waited for as long.
+			if doing, busy := m.cli.Preparing(rec.Container); busy {
+				deadline = time.Now().Add(60 * time.Second)
+				if !told {
+					m.log.Printf("isolation %s: waiting for its VM: %s", rec.Name, doing)
+					told = true
+				}
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(500 * time.Millisecond):
@@ -609,6 +626,9 @@ func (m *Manager) Isolations(ctx context.Context) ([]api.Isolation, error) {
 		_, v.FenceState = m.fenceOK(iso.ID)
 		if iso.Fence == "off" {
 			v.FenceState = "off"
+		}
+		if u, ok := m.cli.DiskUsage(iso.Container); ok {
+			v.DiskSize, v.DiskUsed = u.Size, u.Used
 		}
 		out = append(out, v)
 	}
@@ -661,6 +681,10 @@ func (m *Manager) CreateIsolation(ctx context.Context, req api.CreateIsolation, 
 	if err != nil {
 		return store.Isolation{}, err
 	}
+	disk, err := diskSize(req.Disk)
+	if err != nil {
+		return store.Isolation{}, err
+	}
 	fence := req.Fence
 	switch fence {
 	case "":
@@ -677,6 +701,9 @@ func (m *Manager) CreateIsolation(ctx context.Context, req api.CreateIsolation, 
 	case isolation.RuntimeContainer:
 		if err := m.runtimeAvailable(rt); err != nil {
 			return store.Isolation{}, httpError{http.StatusConflict, err}
+		}
+		if disk != "" {
+			return store.Isolation{}, badRequest(errors.New("a disk limit is for krun isolations only"))
 		}
 		// Its agents would never start, and that is found minutes later,
 		// once the image is built: refused now, before anything is made.
@@ -717,7 +744,7 @@ func (m *Manager) CreateIsolation(ctx context.Context, req api.CreateIsolation, 
 		container = isolation.KrunName(id)
 	}
 	iso = store.Isolation{ID: id, Name: req.Name, Container: container, Image: image, CPUs: req.CPUs,
-		Memory: req.Memory, Swap: swap, Network: isolation.NetworkName(container), Fence: fence, Env: map[string]string{}, CreatedAt: time.Now().UTC()}
+		Memory: req.Memory, Swap: swap, Disk: disk, Network: isolation.NetworkName(container), Fence: fence, Env: map[string]string{}, CreatedAt: time.Now().UTC()}
 	// A new isolation has no shares yet.
 	if err := m.cli.Create(ctx, specOf(iso, nil)); err != nil {
 		return store.Isolation{}, err
@@ -983,7 +1010,7 @@ func (m *Manager) UpdateIsolation(ctx context.Context, name string, req api.Upda
 	if err != nil {
 		return api.Isolation{}, err
 	}
-	cpus, memory, swap := iso.CPUs, iso.Memory, iso.Swap
+	cpus, memory, swap, disk := iso.CPUs, iso.Memory, iso.Swap, iso.Disk
 	if req.CPUs != nil {
 		cpus = *req.CPUs
 	}
@@ -998,6 +1025,16 @@ func (m *Manager) UpdateIsolation(ctx context.Context, name string, req api.Upda
 			return api.Isolation{}, err
 		}
 	}
+	if req.Disk != nil {
+		if disk, err = diskSize(*req.Disk); err != nil {
+			return api.Isolation{}, err
+		}
+	}
+	if disk != iso.Disk {
+		if err := m.checkDisk(ctx, iso, disk); err != nil {
+			return api.Isolation{}, err
+		}
+	}
 	if to := strings.TrimSpace(req.Name); to != "" && to != iso.Name {
 		if !validIsolationName.MatchString(to) {
 			return api.Isolation{}, badRequest(fmt.Errorf("isolation name %q: use lowercase letters, digits and dashes", to))
@@ -1008,9 +1045,10 @@ func (m *Manager) UpdateIsolation(ctx context.Context, name string, req api.Upda
 		m.log.Printf("isolation %s: renamed %s", iso.Name, to)
 		name = to
 	}
-	// The first swap needs a container that may turn it on.
-	if cpus != iso.CPUs || memory != iso.Memory || (iso.Swap == "" && swap != "") {
-		if err := m.resizeIsolation(ctx, iso.ID, cpus, memory, swap); err != nil {
+	// The first swap needs a container that may turn it on, and a new
+	// disk limit a VM that applies it as it starts.
+	if cpus != iso.CPUs || memory != iso.Memory || (iso.Swap == "" && swap != "") || disk != iso.Disk {
+		if err := m.resizeIsolation(ctx, iso.ID, cpus, memory, swap, disk); err != nil {
 			return api.Isolation{}, err
 		}
 	} else if swap != iso.Swap {
@@ -1026,10 +1064,19 @@ func (m *Manager) UpdateIsolation(ctx context.Context, name string, req api.Upda
 // way an upgrade replaces it: the volumes, and every session and workspace,
 // are kept; running agents end and start again on their next message. A
 // container that will not start at the new size is put back at the old.
-func (m *Manager) resizeIsolation(ctx context.Context, id string, cpus int, memory, swap string) error {
+//
+// A new disk limit is applied by the new VM before anything runs in it,
+// which is waited for whatever becomes of the request that asked: a
+// resize is not to be cut short. One the VM could not make leaves it
+// running on its home as it was, with the limit it had.
+func (m *Manager) resizeIsolation(ctx context.Context, id string, cpus int, memory, swap, disk string) error {
 	iso, err := m.store.Isolation(id)
 	if err != nil {
 		return err
+	}
+	if disk != iso.Disk {
+		ctx = context.WithoutCancel(ctx)
+		m.log.Printf("isolation %s: disk limit %q -> %q; its VM resizes its home as it starts", iso.Name, iso.Disk, disk)
 	}
 	st := m.isoLock(id)
 	st.mu.Lock()
@@ -1042,30 +1089,51 @@ func (m *Manager) resizeIsolation(ctx context.Context, id string, cpus int, memo
 		iso.Image = image
 	}
 	was := iso
-	iso.CPUs, iso.Memory, iso.Swap = cpus, memory, swap
+	iso.CPUs, iso.Memory, iso.Swap, iso.Disk = cpus, memory, swap, disk
 	mounts, _ := m.cli.Mounts(ctx, iso.Container)
 	m.killIfStuck(ctx, iso)
 	err = m.cli.Remove(ctx, iso.Container)
+	var diskErr *isolation.DiskError
+	if err == nil && disk != was.Disk {
+		// Kept first, so that a daemon that ends while the VM resizes
+		// finds the limit the VM has.
+		m.store.PutIsolation(iso)
+	}
 	if err == nil {
 		if err = m.cli.Create(ctx, specOf(iso, mounts)); err == nil {
 			err = m.store.PutIsolation(iso)
+		} else if errors.As(err, &diskErr) {
+			// It runs on its home as it was. Started again with the limit
+			// it had, so that no later start tries once more; what else
+			// was asked for holds.
+			iso.Disk = was.Disk
+			m.cli.Remove(ctx, iso.Container)
+			if berr := m.cli.Create(ctx, specOf(iso, mounts)); berr != nil {
+				err = fmt.Errorf("%w; starting it again with the limit it had failed too: %v", err, berr)
+			}
+			m.store.PutIsolation(iso)
 		} else {
 			m.cli.Remove(ctx, iso.Container)
 			if berr := m.cli.Create(ctx, specOf(was, mounts)); berr != nil {
 				err = fmt.Errorf("%w; putting it back at its old size failed too: %v", err, berr)
 			} else {
-				m.store.PutIsolation(was)
 				err = fmt.Errorf("%w; it is back at its old size", err)
 			}
+			m.store.PutIsolation(was)
 		}
 	}
 	st.replaced()
 	st.mu.Unlock()
 	m.markFenceStale(id)
+	if diskErr != nil {
+		m.log.Printf("isolation %s: %v", iso.Name, err)
+		m.ensureIsolation(ctx, id)
+		return httpError{http.StatusConflict, err}
+	}
 	if err != nil {
 		return err
 	}
-	m.log.Printf("isolation %s: resized (cpus %d, memory %q, swap %q; 0 and \"\" are container's defaults)", iso.Name, cpus, memory, swap)
+	m.log.Printf("isolation %s: resized (cpus %d, memory %q, swap %q, disk %q; 0 and \"\" are container's defaults)", iso.Name, cpus, memory, swap, disk)
 	_, err = m.ensureIsolation(ctx, id)
 	return err
 }
