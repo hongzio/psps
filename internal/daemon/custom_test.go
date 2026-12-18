@@ -253,6 +253,14 @@ func TestACustomServiceRunsForAnAgent(t *testing.T) {
 	if code, _, out := svcCall(t, m, a.ID, "POST", "/deploy/prod/logs", `not json`); code != http.StatusBadRequest {
 		t.Fatalf("not JSON: %d %s", code, out)
 	}
+	// An action asked for by GET is not run, and says how it is.
+	if code, _, out := svcCall(t, m, a.ID, "GET", "/deploy/prod/logs", ""); code != http.StatusMethodNotAllowed ||
+		!strings.Contains(out, `curl -sS \"$PSPS_SVC_URL/deploy/prod/logs\" --json '{}'`) {
+		t.Fatalf("GET: %d %s", code, out)
+	}
+	if code, _ := mailAt(m, testIsoID, "GET", "/a/nobody/svc/deploy/prod/logs", ""); code == http.StatusMethodNotAllowed || code == http.StatusOK {
+		t.Fatalf("a GET with no agent's token was answered %d", code)
+	}
 
 	// The sandbox: psps's own folders are not the script's.
 	os.WriteFile(filepath.Join(d.cfg, "credentials"), []byte("the operator's secrets"), 0o600)

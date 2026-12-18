@@ -57,6 +57,7 @@ func TestMain(m *testing.M) {
 	}
 	evalPoll = 20 * time.Millisecond
 	followPoll = 20 * time.Millisecond
+	followHeld = 100 * time.Millisecond
 	jobPoll = 20 * time.Millisecond
 	os.Exit(m.Run())
 }

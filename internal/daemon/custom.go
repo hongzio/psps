@@ -53,8 +53,27 @@ const (
 	runPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 )
 
-// followPoll is how often a run is looked at for its end.
-var followPoll = 300 * time.Millisecond
+// A run is looked at for its end every followFast at first, as most end
+// within a second and the one who asked is waiting, then less often, up
+// to every followPoll; whether its supervisor still holds it, every
+// followHeld.
+var (
+	followFast = 10 * time.Millisecond
+	followPoll = 300 * time.Millisecond
+	followHeld = 1500 * time.Millisecond
+)
+
+// followEvery is how long to wait before looking at a run again, a while
+// after it started being followed.
+func followEvery(since time.Duration) time.Duration {
+	switch {
+	case since < time.Second:
+		return followFast
+	case since < 5*time.Second:
+		return max(followFast, min(followPoll, 50*time.Millisecond))
+	}
+	return followPoll
+}
 
 // CustomConfig says where custom services and their runs are kept, and
 // how a run's supervisor is started.
@@ -838,23 +857,28 @@ func (m *Manager) follow(id int64) {
 // gone without one.
 func (m *Manager) followRun(id int64) {
 	dir := m.runDir(id)
-	for n := 0; ; n++ {
+	start := time.Now()
+	held := start
+	for {
 		if res, ok := customproxy.ReadResult(dir); ok {
 			m.finishRun(id, res)
 			return
 		}
-		if n%5 == 4 && !customproxy.Held(dir) {
-			if res, ok := customproxy.ReadResult(dir); ok {
-				m.finishRun(id, res)
+		if time.Since(held) >= followHeld {
+			held = time.Now()
+			if !customproxy.Held(dir) {
+				if res, ok := customproxy.ReadResult(dir); ok {
+					m.finishRun(id, res)
+					return
+				}
+				m.endRun(id, store.RunLost, nil, "its supervisor ended without saying how it ended (did the Mac restart?), so what it did is not known")
 				return
 			}
-			m.endRun(id, store.RunLost, nil, "its supervisor ended without saying how it ended (did the Mac restart?), so what it did is not known")
-			return
 		}
 		select {
 		case <-m.ctx.Done():
 			return
-		case <-time.After(followPoll):
+		case <-time.After(followEvery(time.Since(start))):
 		}
 	}
 }
@@ -1220,6 +1244,17 @@ func (m *Manager) customRoutes(mux *http.ServeMux, iso string) {
 		wait, _ := strconv.Atoi(r.URL.Query().Get("wait"))
 		run, err = m.waitRun(r.Context(), run.ID, waitFor(wait))
 		m.replyRun(w, run, err)
+	})
+	// An action is run by POST, even one that takes no input: a GET is
+	// told so, rather than that nothing is there.
+	mux.HandleFunc("GET /a/{token}/svc/{service}/{env}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := m.customAgent(iso, r.PathValue("token")); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		w.Header().Set("Allow", "POST")
+		reply(w, nil, httpError{http.StatusMethodNotAllowed, fmt.Errorf(`an action is run by POST, with its input as JSON ({} for none): curl -sS "$PSPS_SVC_URL/%s/%s/%s" --json '{}'`,
+			r.PathValue("service"), r.PathValue("env"), r.PathValue("action"))})
 	})
 	mux.HandleFunc("GET /a/{token}/svc/runs", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := m.customAgent(iso, r.PathValue("token")); err != nil {
