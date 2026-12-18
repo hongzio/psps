@@ -2,6 +2,8 @@ package tui
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -348,4 +350,54 @@ func TestTurningOnAShareAsksBeforeTheIsolationRestarts(t *testing.T) {
 		t.Fatalf("exposed %v", h.be.exposed)
 	}
 	h.viewHas("dev has /shared/notes")
+}
+
+// An installed service's value spanning lines (a known_hosts, a key) is
+// read from a file of the Mac's, as the CLI's @FILE; its secrets are
+// named as its variables are.
+func TestAnInstalledServicesKeyIsReadFromAFile(t *testing.T) {
+	h := newHarness(t)
+	h.be.services = []api.Service{{Name: "webapp", Summary: "deploys", Custom: true,
+		Secrets: []string{"ssh_key", "api_token"}, SecretFiles: []string{"ssh_key"},
+		Fields: []proxy.Field{
+			{Key: "HOST", Kind: proxy.String, Flag: "host"},
+			{Key: "KNOWN_HOSTS", Kind: proxy.String, Flag: "known-hosts", Multiline: true},
+		}}}
+	dir := t.TempDir()
+	kh, key := filepath.Join(dir, "known_hosts"), filepath.Join(dir, "key")
+	os.WriteFile(kh, []byte("h1 ssh-ed25519 A\nh2 ssh-ed25519 B\n"), 0o600)
+	os.WriteFile(key, []byte("-----BEGIN KEY-----\nabc\n-----END KEY-----\n"), 0o600)
+
+	h.key("ctrl+r")
+	h.key("n")
+	h.typeText("prod")
+	h.key("tab")
+	h.typeText("u@h")
+	h.key("tab")
+	h.typeText("@" + kh)
+	h.key("ctrl+s")
+	if len(h.be.patches) != 1 || h.be.patches[0] != "add webapp/prod HOST=u@h KNOWN_HOSTS=h1 ssh-ed25519 A\nh2 ssh-ed25519 B\n" {
+		t.Fatalf("patches %q", h.be.patches)
+	}
+	h.key("down")
+	h.key("s")
+	if v := h.m.View(); !strings.Contains(v, "SSH_KEY") || !strings.Contains(v, "API_TOKEN") {
+		t.Fatalf("secret form:\n%s", v)
+	}
+	h.typeText(filepath.Join(dir, "nope"))
+	h.key("tab")
+	h.typeText("tok")
+	h.key("ctrl+s")
+	if len(h.be.secrets) != 0 || !strings.Contains(h.m.View(), "SSH_KEY") {
+		t.Fatalf("a missing file was stored: %v", h.be.secrets)
+	}
+	h.key("shift+tab")
+	for range len(filepath.Join(dir, "nope")) {
+		h.key("backspace")
+	}
+	h.typeText(key)
+	h.key("ctrl+s")
+	if len(h.be.secrets) != 1 || h.be.secrets[0] != "webapp/prod map[api_token:tok ssh_key:-----BEGIN KEY-----\nabc\n-----END KEY-----\n]" {
+		t.Fatalf("secrets %q", h.be.secrets)
+	}
 }

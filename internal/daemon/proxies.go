@@ -24,6 +24,7 @@ import (
 	"github.com/hongzio/psps/internal/proxy/awsproxy"
 	"github.com/hongzio/psps/internal/proxy/controlproxy"
 	"github.com/hongzio/psps/internal/proxy/cronproxy"
+	"github.com/hongzio/psps/internal/proxy/customproxy"
 	"github.com/hongzio/psps/internal/proxy/gitproxy"
 	"github.com/hongzio/psps/internal/proxy/jobproxy"
 	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
@@ -61,13 +62,29 @@ type tunnelState struct {
 // manager runs none.
 func (m *Manager) SetProxies(reg *proxy.Registry, c *creds.Store) {
 	svcs := slices.Clone(reg.All())
+	names := make([]string, 0, len(svcs))
 	for i, svc := range svcs {
 		if r, ok := svc.(proxy.GitHubReader); ok {
 			svcs[i] = r.WithGitHubToken(m.gitToken)
 		}
+		names = append(names, svc.Name())
 	}
-	m.services, m.creds = proxy.NewRegistry(svcs...), c
+	customproxy.Reserve(names...)
+	m.regMu.Lock()
+	m.builtins, m.creds = svcs, c
+	m.regMu.Unlock()
+	m.rebuildRegistry()
 	defer m.reforward()
+}
+
+// rebuildRegistry makes the registry psps's own services followed by the
+// custom ones installed now, by name.
+func (m *Manager) rebuildRegistry() {
+	m.regMu.Lock()
+	defer m.regMu.Unlock()
+	svcs := slices.Clone(m.builtins)
+	svcs = append(svcs, m.customServices()...)
+	m.services.Store(proxy.NewRegistry(svcs...))
 }
 
 // gitToken is the token of the git env called name, for a service that
@@ -84,10 +101,10 @@ func (m *Manager) gitToken(_ context.Context, name string) (string, error) {
 }
 
 func (m *Manager) registry() *proxy.Registry {
-	if m.services == nil {
-		return proxy.NewRegistry()
+	if r := m.services.Load(); r != nil {
+		return r
 	}
-	return m.services
+	return proxy.NewRegistry()
 }
 
 // viewFor is the isolation's (by ID) configuration of svc, as of now.
@@ -393,7 +410,11 @@ func (m *Manager) workspace(iso string) (isoWorkspace, error) {
 			return w, err
 		}
 		if p, ok := svc.(proxy.Pruner); ok {
-			w.req.Prune = append(w.req.Prune, p.Prune()...)
+			for _, pre := range p.Prune() {
+				if !slices.Contains(w.req.Prune, pre) {
+					w.req.Prune = append(w.req.Prune, pre)
+				}
+			}
 		}
 		if !v.Enabled {
 			w.req.Remove = append(w.req.Remove, svc.Managed()...)
@@ -427,6 +448,14 @@ func (m *Manager) workspace(iso string) (isoWorkspace, error) {
 		w.req.Files = append(w.req.Files, ws.Files...)
 		w.env = append(w.env, ws.Env...)
 		w.mcp = append(w.mcp, ws.MCP...)
+	}
+	if m.custom != nil {
+		// A custom service removed altogether takes its usage with it.
+		for _, pre := range customproxy.Prune() {
+			if !slices.Contains(w.req.Prune, pre) {
+				w.req.Prune = append(w.req.Prune, pre)
+			}
+		}
 	}
 	sort.Strings(w.env)
 	var b strings.Builder
@@ -633,8 +662,13 @@ func (m *Manager) Services() []api.Service {
 		_, replaces := s.(proxy.Mounter)
 		_, forwards := s.(proxy.Forwarder)
 		_, one := s.(proxy.OneEnv)
-		out = append(out, api.Service{Name: s.Name(), Summary: s.Summary(), Ports: s.Ports(), Fields: s.Fields(),
-			Settings: s.Settings(), Secrets: creds.Fields[s.Name()], Login: creds.LoginServices[s.Name()], Replaces: replaces, Forwards: forwards, OneEnv: one})
+		secrets, _ := creds.FieldsOf(s.Name())
+		v := api.Service{Name: s.Name(), Summary: s.Summary(), Ports: s.Ports(), Fields: s.Fields(),
+			Settings: s.Settings(), Secrets: secrets, Login: creds.LoginServices[s.Name()], Replaces: replaces, Forwards: forwards, OneEnv: one}
+		if cs, ok := s.(*customproxy.Service); ok {
+			v.Custom, v.SecretFiles = true, cs.Manifest().FileSecrets()
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -644,7 +678,7 @@ func (m *Manager) envView(e store.Env) api.Env {
 		e.Config = m.isosOut(svc.Fields(), e.Config)
 	}
 	v := api.Env{Env: e}
-	if _, keeps := creds.Fields[e.Service]; keeps && m.creds != nil {
+	if _, keeps := creds.FieldsOf(e.Service); keeps && m.creds != nil {
 		missing, err := m.creds.Status(e.Service, e.Name)
 		v.MissingSecrets = missing
 		if err != nil {
@@ -778,6 +812,7 @@ func (m *Manager) DeleteEnv(ctx context.Context, service, name string, force boo
 			problems = append(problems, err.Error())
 		}
 	}
+	m.customEnvGone(service, name)
 	if _, ok := svc.(proxy.Mounter); ok {
 		problems = append(problems, m.remountAll(ctx, holders)...)
 	}
@@ -817,7 +852,7 @@ func (m *Manager) RenameEnv(ctx context.Context, service, name, to string) (api.
 	}
 	// The secret first: a file that cannot take it leaves everything as it
 	// was, and one that took it is put back if the rest fails.
-	_, keeps := creds.Fields[service]
+	_, keeps := creds.FieldsOf(service)
 	moved := keeps && m.creds != nil
 	if moved {
 		if err := m.creds.Rename(service, name, to); err != nil {
@@ -837,6 +872,7 @@ func (m *Manager) RenameEnv(ctx context.Context, service, name, to string) (api.
 		}
 		return api.Env{}, err
 	}
+	m.customEnvRenamed(service, name, to)
 	m.log.Printf("env %s/%s is %s/%s now", service, name, service, to)
 	var warnings []string
 	if _, ok := svc.(proxy.Forwarder); ok {
@@ -861,7 +897,7 @@ func (m *Manager) SetSecret(service, name string, values map[string]string) erro
 	if m.creds == nil {
 		return errors.New("no credentials store")
 	}
-	want, keeps := creds.Fields[service]
+	want, keeps := creds.FieldsOf(service)
 	if !keeps {
 		return badRequest(fmt.Errorf("%s keeps no secret in the credentials file", service))
 	}
@@ -886,6 +922,15 @@ func (m *Manager) SetSecret(service, name string, values map[string]string) erro
 		if strings.TrimSpace(values[f]) == "" {
 			return badRequest(fmt.Errorf("%s needs %s", service, strings.Join(want, " and ")))
 		}
+	}
+	if m.isCustom(service) {
+		// A custom service's secret may span lines (a key), which a
+		// line of the file cannot hold as it is.
+		enc := map[string]string{}
+		for k, v := range values {
+			enc[k] = customproxy.Encode(v)
+		}
+		values = enc
 	}
 	if err := m.creds.Write(service, name, values); err != nil {
 		var d *creds.Denied
@@ -955,6 +1000,9 @@ func (m *Manager) CheckEnv(ctx context.Context, service, name string) (api.Check
 	e, err := m.store.Env(service, name)
 	if err != nil {
 		return api.Check{}, err
+	}
+	if cs, ok := svc.(*customproxy.Service); ok {
+		return m.checkCustom(ctx, cs, name)
 	}
 	out, err := svc.Check(ctx, name, e.Config, m.creds)
 	c := api.Check{Output: out}

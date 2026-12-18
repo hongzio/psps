@@ -3,6 +3,8 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,6 +46,16 @@ func genFields(fields []proxy.Field, cur map[string]any, adding bool) []*field {
 				opts := append([]string{optDefault}, f.Choices...)
 				fd := selectField(f.Key, opts, hint)
 				fd.idx = indexOf(opts, s)
+				out = append(out, fd)
+				continue
+			}
+			if f.Multiline {
+				// A value spanning lines (a key, a known_hosts) is read
+				// from a file of the Mac's, as the CLI's @FILE.
+				fd := textField(f.Key, "@PATH", "a file's content, as @PATH; "+hint)
+				if s != "" {
+					fd.text.Placeholder = optUnchanged + " @PATH replaces it"
+				}
 				out = append(out, fd)
 				continue
 			}
@@ -90,7 +102,14 @@ func patchFrom(fields []proxy.Field, ff []*field, cur map[string]any) (proxy.Pat
 				p.Set[f.Key] = false
 			}
 		case proxy.String:
-			if v := fd.value(); v != "" && v != optDefault {
+			v := fd.value()
+			if f.Multiline && v != "" {
+				var err error
+				if v, err = fileValue(v); err != nil {
+					return proxy.Patch{}, fmt.Errorf("%s: %w", f.Key, err)
+				}
+			}
+			if v != "" && v != optDefault {
 				p.Set[f.Key] = v
 			}
 		case proxy.Int:
@@ -151,10 +170,39 @@ func compact(raw json.RawMessage) string {
 				s = append(s, fmt.Sprint(e))
 			}
 			v = strings.Join(s, ",")
+		case string:
+			v = x
+			if t := strings.TrimSpace(x); strings.Contains(t, "\n") {
+				lines := strings.Split(t, "\n")
+				v = fmt.Sprintf("%s…(%d lines)", lines[0], len(lines))
+			}
 		default:
 			v = fmt.Sprint(x)
 		}
 		parts = append(parts, k+"="+v)
 	}
 	return strings.Join(parts, " ")
+}
+
+// fileValue is what a field spanning lines was given: @PATH (or, for a
+// secret handed over as a file, a bare path) reads the file, ~ the home;
+// anything else is the value itself, on one line.
+func fileValue(v string) (string, error) {
+	path, ok := strings.CutPrefix(v, "@")
+	if !ok {
+		return v, nil
+	}
+	if rest, home := strings.CutPrefix(path, "~/"); home {
+		if h, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(h, rest)
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(b)) == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return string(b), nil
 }

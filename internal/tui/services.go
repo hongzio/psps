@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,7 +161,7 @@ func (m *Model) handleSvcKey(msg tea.KeyMsg) tea.Cmd {
 		p.sel = max(0, p.sel-1)
 	case k.Is(msg, "down"):
 		p.sel = min(len(p.rows())-1, p.sel+1)
-	case ok && k.Is(msg, "svc_new") && len(row.svc.Fields) == 0:
+	case ok && k.Is(msg, "svc_new") && len(row.svc.Fields) == 0 && !row.svc.Custom:
 		m.setFlash(row.svc.Name+" has nothing to define: turn it on for an isolation from the isolations page", false)
 	case ok && k.Is(msg, "svc_new"):
 		return m.openEnvForm(row.svc, nil)
@@ -394,7 +395,17 @@ func (m *Model) openSecret(svc api.Service, env string) tea.Cmd {
 	}
 	var fields []*field
 	for _, s := range svc.Secrets {
-		fd := textField(s, "", "stored on the Mac only, never shown again")
+		label := s
+		if svc.Custom {
+			// An installed service's fields are its variables' names.
+			label = strings.ToUpper(s)
+		}
+		if slices.Contains(svc.SecretFiles, s) {
+			// A key spans lines: it is read from a file of the Mac's.
+			fields = append(fields, textField(label, "@PATH", "the file holding it, as @PATH: its content is stored on the Mac, never shown again"))
+			continue
+		}
+		fd := textField(label, "", "stored on the Mac only, never shown again")
 		fd.text.EchoMode = textinput.EchoPassword
 		fields = append(fields, fd)
 	}
@@ -536,7 +547,18 @@ func (m *Model) handleSvcFormKey(msg tea.KeyMsg) tea.Cmd {
 	case svcSecret:
 		values := map[string]string{}
 		for i, s := range svc.Secrets {
-			values[s] = p.form.fields[i].text.Value()
+			v := p.form.fields[i].text.Value()
+			if slices.Contains(svc.SecretFiles, s) {
+				if !strings.HasPrefix(v, "@") {
+					v = "@" + strings.TrimSpace(v)
+				}
+				var err error
+				if v, err = fileValue(v); err != nil {
+					m.setFlash(strings.ToUpper(s)+": "+err.Error(), true)
+					return nil
+				}
+			}
+			values[s] = v
 		}
 		name := p.formEnv
 		p.mode, p.form = svcList, nil

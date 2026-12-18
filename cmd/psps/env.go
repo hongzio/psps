@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -32,6 +33,23 @@ func envCmd(p paths.Paths, args []string) error {
 	}
 	reg := services.Registry()
 	if args[0] == "help" {
+		if len(args) > 1 {
+			if _, err := reg.Get(args[1]); err != nil {
+				// One the operator installed: the daemon knows it.
+				c, cerr := connect(p)
+				if cerr != nil {
+					return err
+				}
+				ctx, cancel := signalContext()
+				defer cancel()
+				svc, err := serviceNamed(ctx, c, args[1])
+				if err != nil {
+					return err
+				}
+				fields, files, _ := secretFields(ctx, c, args[1])
+				return envHelpFor(svc, fields, files)
+			}
+		}
 		return envHelp(reg, args[1:])
 	}
 	if args[0] == "encrypt" {
@@ -67,11 +85,17 @@ func envCmd(p paths.Paths, args []string) error {
 		if err != nil {
 			return err
 		}
+		keeping := map[string]bool{}
+		if svcs, err := c.Services(ctx); err == nil {
+			for _, s := range svcs {
+				keeping[s.Name] = len(s.Secrets) > 0
+			}
+		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "SERVICE\tNAME\tSECRET\tEXPOSED TO\tDEFINITION")
 		for _, e := range envs {
 			secret := "-"
-			if _, keeps := creds.Fields[e.Service]; keeps {
+			if keeping[e.Service] {
 				secret = "set"
 				switch {
 				case e.SecretError != "":
@@ -97,7 +121,7 @@ func envCmd(p paths.Paths, args []string) error {
 		if len(args) < 3 {
 			return fmt.Errorf("usage: psps env %s SERVICE NAME [flags]  (psps env help SERVICE)", args[0])
 		}
-		svc, err := reg.Get(args[1])
+		svc, err := serviceNamed(ctx, c, args[1])
 		if err != nil {
 			return err
 		}
@@ -162,7 +186,7 @@ func envCmd(p paths.Paths, args []string) error {
 			return err
 		}
 		fmt.Printf("removed %s/%s\n", pos[0], pos[1])
-		if _, keeps := creds.Fields[pos[0]]; keeps {
+		if _, _, keeps := secretFields(ctx, c, pos[0]); keeps {
 			fmt.Printf("its secret, if any, is still in %s; `psps env secret %s %s --clear` deletes it\n",
 				p.Credentials(), pos[0], pos[1])
 		}
@@ -171,9 +195,11 @@ func envCmd(p paths.Paths, args []string) error {
 	case "secret":
 		fs := flag.NewFlagSet("env secret", flag.ExitOnError)
 		clear := fs.Bool("clear", false, "remove the stored secret")
+		var fromFiles multiFlag
+		fs.Var(&fromFiles, "file", "FIELD=PATH: the field's value is the file's content (a key); the other fields are asked for")
 		pos := parse(fs, args[1:])
 		if len(pos) != 2 {
-			return errors.New("usage: psps env secret SERVICE NAME [--clear]")
+			return errors.New("usage: psps env secret SERVICE NAME [--file FIELD=PATH ...] [--clear]")
 		}
 		service, name := pos[0], pos[1]
 		if *clear {
@@ -183,16 +209,49 @@ func envCmd(p paths.Paths, args []string) error {
 			fmt.Printf("removed the secret for %s/%s\n", service, name)
 			return nil
 		}
-		fields, keeps := creds.Fields[service]
+		fields, files, keeps := secretFields(ctx, c, service)
 		if !keeps {
 			return fmt.Errorf("%s keeps no secret in the credentials file", service)
 		}
 		if creds.LoginServices[service] {
 			return browserLogin(ctx, c, service, name, os.Stdin, os.Stderr)
 		}
-		values, err := promptSecret(service, name, fields)
+		given := map[string]string{}
+		for _, kv := range fromFiles {
+			k, path, ok := strings.Cut(kv, "=")
+			if !slices.Contains(fields, k) {
+				// A custom service's field is its variable's name, in
+				// lowercase.
+				k = strings.ToLower(k)
+			}
+			if !ok || !slices.Contains(fields, k) {
+				return fmt.Errorf("--file %s: give FIELD=PATH, FIELD one of %s", kv, strings.Join(fields, ", "))
+			}
+			v, err := readFileArg("@" + path)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(v) == "" {
+				return fmt.Errorf("%s is empty; nothing stored", path)
+			}
+			given[k] = v
+		}
+		var ask []string
+		for _, f := range fields {
+			if _, ok := given[f]; ok {
+				continue
+			}
+			if slices.Contains(files, f) {
+				return fmt.Errorf("%s spans lines (a key): give it as --file %s=PATH", f, f)
+			}
+			ask = append(ask, f)
+		}
+		values, err := promptSecret(service, name, ask)
 		if err != nil {
 			return err
+		}
+		for k, v := range given {
+			values[k] = v
 		}
 		if err := c.SetSecret(ctx, service, name, values); err != nil {
 			return err
@@ -205,7 +264,7 @@ func envCmd(p paths.Paths, args []string) error {
 		if len(args) < 2 {
 			return errors.New(usage)
 		}
-		svc, err := reg.Get(args[1])
+		svc, err := serviceNamed(ctx, c, args[1])
 		if err != nil {
 			return err
 		}
@@ -284,6 +343,29 @@ func envHelp(reg *proxy.Registry, args []string) error {
 	}
 	if f, ok := creds.Fields[svc.Name()]; ok {
 		fmt.Printf("\nsecret (psps env secret %s NAME): %s\n", svc.Name(), strings.Join(f, ", "))
+	}
+	return nil
+}
+
+// envHelpFor is envHelp for a service the daemon described.
+func envHelpFor(svc proxy.Service, secrets, files []string) error {
+	fmt.Printf("psps env add|edit %s NAME [flags] — %s\n\n", svc.Name(), svc.Summary())
+	printFields(svc.Fields())
+	if len(svc.Settings()) > 0 {
+		fmt.Printf("\npsps iso expose ISOLATION %s [ENV,...] [--default-env NAME] [flags]\n\n", svc.Name())
+		printFields(svc.Settings())
+	}
+	if len(secrets) > 0 {
+		// An installed service's fields are its variables' names.
+		var parts []string
+		for _, f := range secrets {
+			v := strings.ToUpper(f)
+			if slices.Contains(files, f) {
+				v += " (--file " + v + "=PATH)"
+			}
+			parts = append(parts, v)
+		}
+		fmt.Printf("\nsecret (psps env secret %s NAME): %s\n", svc.Name(), strings.Join(parts, ", "))
 	}
 	return nil
 }
@@ -401,6 +483,12 @@ func parsePatch(name string, fields []proxy.Field, args []string, extra ...func(
 		case proxy.String:
 			if given[f.Flag] {
 				v := *b.str
+				if f.Multiline {
+					var err error
+					if v, err = readFileArg(v); err != nil {
+						return p, nil, fmt.Errorf("--%s: %w", f.Flag, err)
+					}
+				}
 				// A relative folder is the CLI's, not the daemon's.
 				if f.Path && v != "" && !strings.HasPrefix(v, "~") && !filepath.IsAbs(v) {
 					if abs, err := filepath.Abs(v); err == nil {
@@ -489,6 +577,13 @@ func compact(raw json.RawMessage) string {
 				items = append(items, fmt.Sprint(x))
 			}
 			parts = append(parts, k+"="+strings.Join(items, ","))
+		case string:
+			// A value spanning lines (a key, a known_hosts) keeps to one.
+			if t := strings.TrimSpace(v); strings.Contains(t, "\n") {
+				lines := strings.Split(t, "\n")
+				v = fmt.Sprintf("%s…(%d lines)", lines[0], len(lines))
+			}
+			parts = append(parts, k+"="+v)
 		default:
 			parts = append(parts, fmt.Sprintf("%s=%v", k, v))
 		}

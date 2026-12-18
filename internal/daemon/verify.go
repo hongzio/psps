@@ -16,6 +16,7 @@ import (
 	"github.com/hongzio/psps/internal/api"
 	"github.com/hongzio/psps/internal/isolation"
 	"github.com/hongzio/psps/internal/proxy"
+	"github.com/hongzio/psps/internal/proxy/customproxy"
 	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/store"
 )
@@ -309,6 +310,14 @@ func (m *Manager) verifyServices(ctx context.Context, iso store.Isolation) []api
 		for _, r := range x.svc.Refusals(x.view) {
 			jobs = append(jobs, func() []api.VerifyCheck { return []api.VerifyCheck{m.verifyRefusal(ctx, iso, name, r)} })
 		}
+		// An installed service is checked by its check action, as psps env
+		// check does, and not at all without one.
+		cs, custom := x.svc.(*customproxy.Service)
+		if custom {
+			if _, ok := cs.Manifest().Action("check"); !ok {
+				continue
+			}
+		}
 		for _, env := range x.view.Exposure.Envs {
 			cfg, ok := x.view.Envs[env]
 			if !ok {
@@ -318,6 +327,16 @@ func (m *Manager) verifyServices(ctx context.Context, iso store.Isolation) []api
 				cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 				defer cancel()
 				check := fmt.Sprintf("%s env %s answers from the Mac", name, env)
+				if custom {
+					c, err := m.checkCustom(cctx, cs, env)
+					if err == nil && c.Error != "" {
+						err = errors.New(c.Error)
+					}
+					if err != nil {
+						return []api.VerifyCheck{fail(check, api.SevConfig, "answers", "refused", err.Error())}
+					}
+					return []api.VerifyCheck{pass(check, api.SevConfig, firstLine(c.Output))}
+				}
 				answer, err := x.svc.Check(cctx, env, cfg, m.creds)
 				if err != nil {
 					return []api.VerifyCheck{fail(check, api.SevConfig, "answers", "refused", err.Error())}

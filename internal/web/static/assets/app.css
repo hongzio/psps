@@ -2235,3 +2235,18 @@ a.kb-key:hover { color: var(--accent); }
 .tasks-pop .task { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
 .tasks-pop .task:hover:not(:disabled) { background: var(--border); }
 .tasks-pop .task:disabled { cursor: default; }
+
+/* Installed services (psps svc) */
+.master-item .item-name.add { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
+.master-item .item-name.add .icon { width: 14px; height: 14px; }
+.secret-text { -webkit-text-security: disc; }
+.svc-vars { display: grid; gap: 4px; }
+.svc-var { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+button.run-row { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.run-open { padding: 0 14px 12px; }
+.run-out { margin-top: 10px; }
+.run-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.run-head .btn { margin-left: auto; }
+.run-out pre { max-height: 420px; overflow: auto; }
+.run-out pre.stderr { color: var(--warn); }
+.block .list + .note { margin-top: 10px; }

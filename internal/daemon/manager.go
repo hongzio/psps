@@ -158,7 +158,13 @@ type Manager struct {
 	// services are the credential proxies; creds is where their secrets
 	// live. tunnelPort maps a proxy's port to the one opened inside the
 	// isolation (the same, except in tests).
-	services   *proxy.Registry
+	services atomic.Pointer[proxy.Registry]
+	// builtins are psps's own services, regMu what rebuilding the
+	// registry from them and the custom ones holds.
+	builtins []proxy.Service
+	regMu    sync.Mutex
+	// custom is the operator's installed services and their runs.
+	custom     *customState
 	creds      *creds.Store
 	tunnelPort func(int) int
 

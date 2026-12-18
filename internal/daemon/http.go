@@ -152,6 +152,70 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/services", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, m.Services(), nil)
 	})
+	mux.HandleFunc("GET /v1/custom", func(w http.ResponseWriter, r *http.Request) {
+		v, err := m.CustomList()
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /v1/custom/scan", func(w http.ResponseWriter, r *http.Request) {
+		var req api.CustomSource
+		if !decode(w, r, &req) {
+			return
+		}
+		v, err := m.ScanCustom(r.Context(), req)
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /v1/custom", func(w http.ResponseWriter, r *http.Request) {
+		var req api.CustomInstall
+		if !decode(w, r, &req) {
+			return
+		}
+		v, err := m.InstallCustom(r.Context(), req)
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /v1/custom/{name}/update", func(w http.ResponseWriter, r *http.Request) {
+		var req api.CustomUpdate
+		if !decode(w, r, &req) {
+			return
+		}
+		v, err := m.UpdateCustom(r.Context(), r.PathValue("name"), req)
+		reply(w, v, err)
+	})
+	mux.HandleFunc("DELETE /v1/custom/{name}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, m.RemoveCustom(r.Context(), r.PathValue("name"), r.URL.Query().Get("force") == "1"))
+	})
+	mux.HandleFunc("POST /v1/custom/{name}/run", func(w http.ResponseWriter, r *http.Request) {
+		var req api.CustomRunRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		v, err := m.RunCustomAs(r.Context(), r.PathValue("name"), req)
+		reply(w, v, err)
+	})
+	mux.HandleFunc("GET /v1/custom/runs", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		v, err := m.CustomRuns(q.Get("service"), q.Get("isolation"), limit)
+		reply(w, v, err)
+	})
+	mux.HandleFunc("GET /v1/custom/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			reply(w, nil, badRequest(fmt.Errorf("%q is not a run number", r.PathValue("id"))))
+			return
+		}
+		wait, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+		v, err := m.CustomRunOf(r.Context(), id, wait)
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /v1/custom/runs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			reply(w, nil, badRequest(fmt.Errorf("%q is not a run number", r.PathValue("id"))))
+			return
+		}
+		v, err := m.CancelCustomRun(id)
+		reply(w, v, err)
+	})
 	mux.HandleFunc("GET /v1/envs", func(w http.ResponseWriter, r *http.Request) {
 		v, err := m.Envs(r.URL.Query().Get("service"))
 		reply(w, v, err)

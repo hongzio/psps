@@ -66,6 +66,9 @@ func (p Paths) CredStore() *creds.Store {
 // service puts in isolations.
 func (p Paths) Skills() string { return filepath.Join(p.Config, "skills") }
 
+// CustomServices is where the operator's installed services are kept.
+func (p Paths) CustomServices() string { return filepath.Join(p.Config, "services") }
+
 // Settings is the daemon's own settings file, read when it starts.
 func (p Paths) Settings() string { return filepath.Join(p.Config, "config.toml") }
 

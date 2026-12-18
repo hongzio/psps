@@ -34,6 +34,7 @@ import (
 	"github.com/hongzio/psps/internal/event"
 	"github.com/hongzio/psps/internal/isolation"
 	"github.com/hongzio/psps/internal/pf"
+	"github.com/hongzio/psps/internal/proxy/customproxy"
 	"github.com/hongzio/psps/internal/shim"
 	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/store"
@@ -46,7 +47,16 @@ func TestMain(m *testing.M) {
 		fakeCodex()
 		os.Exit(0)
 	}
+	if os.Getenv("PSPS_TEST_SUPERVISE") == "1" {
+		// A custom service's run, as `psps __svc-run` supervises one.
+		if err := customproxy.Supervise(os.Stdin, os.NewFile(3, "lock")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	evalPoll = 20 * time.Millisecond
+	followPoll = 20 * time.Millisecond
 	jobPoll = 20 * time.Millisecond
 	os.Exit(m.Run())
 }

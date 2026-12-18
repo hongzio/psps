@@ -64,7 +64,14 @@ const usage = `psps — run coding agents in isolated containers
   psps env rm SERVICE NAME [--force]
   psps env secret SERVICE NAME [--clear]   prompts; or one line per field on stdin
   psps env choices SERVICE NAME FIELD   what a field can list, looked up with the env's credential (git: repos)
-  psps env check SERVICE NAME   exercise it from the host, now
+  psps env check SERVICE NAME   exercise it from the host, now (a custom service: its check action)
+
+  psps svc scan SOURCE          the services a folder or a GitHub repository (owner/repo[/PATH]) has
+  psps svc add SOURCE [NAME...] [--all] [--ref R] [--git-env G]   install them: a script of yours, run on the Mac, for agents
+  psps svc ls | show NAME | update NAME [--ref R] [--force] | rm NAME [--force]
+  psps svc run NAME ENV ACTION [--input JSON|@FILE]   run an action as an agent would
+  psps svc runs [--service S] [--iso I] | log RUN [--wait S] | cancel RUN
+  psps svc help                 how a service is made
 
   psps agent new --iso NAME --kind claude|codex [--id ID] [--team TEAM] [--repo URL] [--workdir DIR] [--model M] [--effort E] [--approvals never|auto|ask|default] [PROMPT...]
   psps agent ls [--all]
@@ -147,6 +154,9 @@ func run(args []string) error {
 	case "krun":
 		// Not for people: a krun isolation's VM, and commands in one.
 		return krunCmd(args[1:])
+	case daemon.SupervisorCommand:
+		// Not for people: the daemon starts it, for a custom service's run.
+		return superviseCmd()
 	case "host-shim":
 		// Not for people: the daemon starts it, for the admin agent.
 		if len(args) != 3 || args[1] != "--root" {
@@ -168,6 +178,8 @@ func run(args []string) error {
 		return agentCmd(p, args[1:])
 	case "env":
 		return envCmd(p, args[1:])
+	case "svc", "service", "services":
+		return svcCmd(p, args[1:])
 	case "account":
 		return accountCmd(p, args[1:])
 	case "team":

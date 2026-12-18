@@ -171,6 +171,17 @@ func (m *Manager) changeLooks(all bool) map[string]func() (any, error) {
 			return []any{m.Services(), envs, exposures, routes}, nil
 		},
 	}
+	if m.custom != nil {
+		// The installed services and their latest runs.
+		looks["custom"] = func() (any, error) {
+			svcs, err := m.CustomList()
+			if err != nil {
+				return nil, err
+			}
+			runs, err := m.CustomRuns("", "", 50)
+			return []any{svcs, runs}, err
+		}
+	}
 	if all {
 		looks["isolations"] = func() (any, error) {
 			ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
@@ -196,7 +207,7 @@ func (s *changeSub) take() []string {
 // handleChanges streams the names of the lists that change: an event
 // "hello" first, after which the web reads them all (it may have missed
 // some while it was away), then one event named for each list, agents,
-// isolations or services, each time it changes.
+// isolations, services or custom, each time it changes.
 func (m *Manager) handleChanges(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {

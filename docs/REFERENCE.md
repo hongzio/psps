@@ -1986,6 +1986,123 @@ text files, and lose a skill only when the service is turned off.
 A skill runs as the agent: its scripts are yours to trust, as you would a
 package.
 
+## Installed services
+
+A service of your own, installed from a folder of the Mac's or a GitHub
+repository: a script that does one job, such as deploying to a server or
+reading its logs, with the keys it needs. The agents ask for it by name; the
+script runs on the Mac with the env's secrets, which never enter the
+isolation. Once installed, it is a service like psps's own: envs keep its
+settings and secrets, and it is turned on per isolation.
+
+```sh
+psps svc scan ~/ops/services                 # what a folder (or owner/repo) has
+psps svc add ~/ops/services deploy logs      # install two of them (--all: every one)
+psps svc add acme/ops/services --ref v2      # ...or from GitHub; --git-env NAME for a private one
+psps env help deploy                         # its settings and secrets
+psps env add deploy prod --host deploy@app.example --known-hosts @~/.ssh/known_hosts_app
+psps env secret deploy prod --file SSH_KEY=~/.ssh/deploy_app   # the others are asked for
+psps iso expose dev deploy prod              # its read actions are allowed there
+psps iso expose dev deploy --actions logs,deploy   # ...and a write one, ticked
+psps svc run deploy prod logs --input '{"lines": 200}'   # run one yourself, as an agent would
+psps svc runs                                # the latest runs; psps svc log RUN: one with its output
+psps svc cancel RUN
+psps svc update deploy                       # fetch it again from where it came from
+psps svc rm deploy --force                   # with its envs and their secrets
+```
+
+The web has the same under Services: **Installed** lists them, **Add from a
+folder or GitHub** finds and installs them, an env's **Run** runs an action,
+and **Latest runs** unfolds a run to what it printed, live while it runs.
+
+### What a service is
+
+A folder with three things (`psps svc help` shows the whole format):
+
+- **`psps-service.toml`**: its `name` and `summary`, the variables an env
+  keeps (`[[setting]]`, in the env, shown by `psps env ls`; `[[secret]]`, in
+  the credentials file, never shown), its actions (`[[action]]`: a `name`, a
+  `kind` of read or write, a `timeout` of up to 6h, an optional `lock` and
+  `max_output`) and its `[run] command`. A key psps does not know is refused,
+  so a typo is caught as it is installed. A variable with `file = true` (a
+  key, a known_hosts) spans lines, and the script gets it as a file's path.
+- **`usage/SKILL.md`**, named as the service: how an agent uses it. It is the
+  only part an isolation is given, at `~/.claude/skills/psps-svc-NAME` and
+  `~/.codex/skills/psps-svc-NAME`, with a section psps writes after it: the
+  address to call, the envs there, and which actions are allowed.
+- **Its script**: any executable, in any language, inside the folder.
+
+A folder is searched up to 4 levels down for services, `node_modules` and
+`.git` aside; the same goes for a repository. One that does not pass its
+checks is listed with why, and not installed. Links are refused, as for
+skills, and nothing is taken from psps's own directories. psps keeps its copy
+in `~/.config/psps/services/NAME`.
+
+### A run
+
+An agent asks at its own address, from an isolation the service is on for:
+
+```sh
+curl -sS "$PSPS_SVC_URL/deploy/prod/logs" --json '{"lines": 200}'
+curl -sS "$PSPS_SVC_URL/runs/42?wait=300"    # one still running, waited for
+curl -sS -X DELETE "$PSPS_SVC_URL/runs/42"   # ...or stopped
+curl -sS "$PSPS_SVC_URL"                     # what it may ask for here
+```
+
+The command runs in the service's folder on the Mac. The action's name is put
+after it, and the input arrives on stdin (`{}` without one); there is no
+shell. Its environment holds only the env's settings and secrets, by their
+names, plus `PATH`, `HOME`, `TMPDIR` (removed when it ends) and `PSPS_SERVICE`,
+`PSPS_ENV`, `PSPS_ACTION`, `PSPS_RUN`, `PSPS_STATE_DIR` (a folder kept for the
+env across runs), and `PSPS_CALLER` (agent or operator), with
+`PSPS_CALLER_ISOLATION` and `PSPS_CALLER_AGENT` for an agent. A file
+variable is written to a 0600 file for the run, and removed after it.
+
+What it prints is the answer, stdout and stderr each up to `max_output`
+(1 MiB unless set; the rest is counted, not kept). Each secret's value (6
+characters or more), and each long line of one that spans lines, is replaced
+by `[redacted by psps]` before anyone reads it. The answer comes within 90
+seconds (`?wait=N`, up to 540); a run still going then answers 202 with its
+number, and keeps running. Past its timeout it gets TERM, then KILL 10
+seconds later; a cancel does the same. Its process group goes when it
+ends, so what it started there does not linger. Runs are kept 14 days.
+
+A run does not depend on the daemon: it runs under its own supervisor, which
+survives a restart or an upgrade of psps, and the daemon that comes back
+follows it to its end. If the supervisor itself is gone (say, the Mac
+restarted), the run is marked **lost**: what it did is not known, so check
+before running it again.
+
+### Who may run what
+
+An isolation runs only what was allowed there. When the service is turned
+on, its read actions are allowed and its write actions are not; `--actions`
+(or the isolation's services in the web) sets the list, and an action added
+by a later update is not allowed until ticked. A refusal tells the agent to
+ask you rather than retry.
+
+Actions with the same `lock` never run at once for one env: a second ask is
+refused with 409, naming the run that holds it, not queued. An isolation runs
+up to 8 at once, and psps 32 in all (429 past that).
+
+### Trust
+
+A service's script runs on the Mac as you, much as a skill's scripts run as
+the agent: it is yours to trust, as you would a package. psps does not
+sandbox it the way it does an isolation. It can reach the network and your
+files. What psps does keep from it, under `sandbox-exec`, is psps's own
+folders: the credentials file, the database and the daemon's socket. So a
+script that goes wrong cannot reach the other services' secrets, or tell
+psps to do something. The point is to keep keys out of the isolation: an
+agent can deploy through `deploy`, but it never has the SSH key, and it can
+do only what the script does.
+
+Nothing updates by itself. `psps svc update` fetches it again: a folder as it
+is now, a repository at its ref. It is refused while one of its runs is
+going, and a copy edited in `~/.config/psps/services` since it was installed
+is not replaced without `--force`. The isolations it is on for get its new
+usage at once.
+
 ## Forwarded ports
 
 A port of the isolation's — a dev server, a WAS an agent runs — can be put on

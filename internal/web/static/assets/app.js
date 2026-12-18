@@ -161,6 +161,14 @@ const S = {
   services: [],
   envs: [],
   exposures: {},
+  // The services the operator installed (psps svc) and their latest runs;
+  // add is the page that installs more, runOpen the run unfolded in a
+  // service's runs, runForm an env's form that runs an action.
+  custom: [],
+  customRuns: [],
+  add: null,
+  runOpen: null,
+  runForm: null,
   // The settings pages are a list and one of it in detail, the address's:
   // an isolation by name (NEW for the form that makes one) and its tab, a
   // service by name, and on Accounts an isolation's logins or an account
@@ -1085,7 +1093,7 @@ function editing(id) {
 }
 
 async function refreshServices() {
-  const [services, envs] = await Promise.all([api('GET', '/v1/services'), api('GET', '/v1/envs')])
+  const [services, envs] = await Promise.all([api('GET', '/v1/services'), api('GET', '/v1/envs'), refreshCustom()])
   S.services = services || []
   S.envs = envs || []
   // A service's page says which isolations have it.
@@ -1133,6 +1141,8 @@ function startPolling() {
     services: () => { guarded(refreshKanban); return S.view === 'services' ? guarded(refreshServices) : S.view === 'isolations' ? guarded(refreshIsolations) : null },
     // A card or a comment changed, on any board.
     kanban: () => guarded(refreshKanban),
+    // An installed service, or one of their runs.
+    custom: () => S.view === 'services' ? guarded(async () => { await refreshCustom(); if (!editing('services')) renderServices() }) : null,
   }
   const open = () => {
     clearTimeout(retry)
@@ -5184,8 +5194,9 @@ const SERVICE_GROUPS = [
   { name: 'Credentials', note: 'your logins, used on the Mac within an allowlist' },
   { name: 'Into the isolation', note: 'folders, skills and ports of the Mac’s' },
   { name: 'psps’s own', note: 'answered by the daemon itself, at each agent’s own address' },
+  { name: 'Installed', note: 'added from a folder or GitHub; their scripts run on the Mac' },
 ]
-const serviceGroup = (s) => ['share', 'skill', 'port'].includes(s.name) ? 1 : ['mail', 'cron', 'todo', 'ask', 'team', 'control', 'job', 'kanban'].includes(s.name) ? 2 : 0
+const serviceGroup = (s) => s.custom ? 3 : ['share', 'skill', 'port'].includes(s.name) ? 1 : ['mail', 'cron', 'todo', 'ask', 'team', 'control', 'job', 'kanban'].includes(s.name) ? 2 : 0
 const grouped = (services) => SERVICE_GROUPS.map((g, n) => ({ ...g, services: services.filter((s) => serviceGroup(s) === n) })).filter((g) => g.services.length)
 
 function isoServices(i) {
@@ -5655,7 +5666,7 @@ function rerender() {
   else if (S.view === 'setup') renderSetup()
 }
 function openForm(key) { S.openForm = key; S.skillRetry = null; rerender() }
-function closeForm() { S.openForm = null; S.login = null; S.checkOut = null; S.verifyOut = null; S.skillRetry = null; rerender() }
+function closeForm() { S.openForm = null; S.login = null; S.checkOut = null; S.verifyOut = null; S.skillRetry = null; S.runForm = null; rerender() }
 
 // fieldControls draws a service's fields, the same list the CLI builds its
 // flags from, and reads them back as the CLI's edit: what was given is set,
@@ -5714,6 +5725,10 @@ function fieldControls(fields, cur, adding, lookup, self, dirs) {
     } else if (f.kind === 'string' && f.choices?.length) {
       ctl = dropdown([DEFAULT, ...f.choices], { value: v || DEFAULT, label: f.key })
       read = (p) => { if (ctl.value !== DEFAULT) p.set[f.key] = ctl.value }
+    } else if (f.kind === 'string' && f.multiline) {
+      const ta = h('textarea', { class: 'mono', rows: 5, value: typeof v === 'string' ? v : '', placeholder: 'paste it whole, every line', spellcheck: 'false', autocomplete: 'off' })
+      ctl = ta
+      read = (p) => { if (ta.value.trim() && ta.value !== v) p.set[f.key] = ta.value }
     } else if (f.kind === 'int') {
       ctl = h('input', { type: 'number', value: typeof v === 'number' ? String(v) : '', placeholder: f.metavar || '' })
       read = (p) => {
@@ -5897,7 +5912,7 @@ function lookupPick(s, f, v, lookupRequest) {
 
 // shownService is the service the detail shows: the address's, or the
 // first.
-const shownService = () => S.services.find((s) => s.name === S.svcSel) || S.services[0] || null
+const shownService = () => { const all = serviceList(); return all.find((s) => s.name === S.svcSel) || all[0] || null }
 
 function renderServices() {
   const page = document.getElementById('services')
@@ -5907,19 +5922,31 @@ function renderServices() {
     page.replaceChildren(h('div', { class: 'empty' }, 'Loading…'))
     return
   }
-  const shown = shownService()
-  const chosen = !!S.svcSel && shown?.name === S.svcSel
-  split(page, chosen, 'Services', grouped(S.services).map((g) => [
-    h('div', { class: 'master-group label' }, g.name),
-    g.services.map((s) => masterItem(svcHash(s.name), s === shown,
-      h('span', { class: 'item-line' }, h('span', { class: 'item-name' }, s.name), h('span', { class: 'item-side' }, serviceCount(s))),
-      serviceAttention(s))),
-  ]), serviceDetail(shown))
+  const adding = S.svcSel === ADD_SVC
+  const shown = adding ? null : shownService()
+  const chosen = adding || (!!S.svcSel && shown?.name === S.svcSel)
+  const installed = SERVICE_GROUPS[3].name
+  const groups = grouped(serviceList())
+  const addItem = masterItem(svcHash(ADD_SVC), adding, h('span', { class: 'item-line' }, h('span', { class: 'item-name add' }, icon('plus'), 'Add from a folder or GitHub')))
+  split(page, chosen, 'Services', [
+    groups.map((g) => [
+      h('div', { class: 'master-group label' }, g.name),
+      g.services.map((s) => masterItem(svcHash(s.name), s === shown,
+        h('span', { class: 'item-line' }, h('span', { class: 'item-name' }, s.name), h('span', { class: 'item-side' }, serviceCount(s))),
+        serviceAttention(s))),
+      g.name === installed ? addItem : null,
+    ]),
+    groups.some((g) => g.name === installed) ? null : [h('div', { class: 'master-group label' }, installed), addItem],
+  ], adding ? customAdd() : serviceDetail(shown))
 }
 
 // serviceAttention is what of a service's envs waits on the operator
 // (skills with an update to review), under its name in the list.
 function serviceAttention(s) {
+  if (s.broken) return h('span', { class: 'item-sub warn' }, 'does not load')
+  const c = s.custom ? customOf(s.name) : null
+  if (c?.running) return h('span', { class: 'item-sub' }, c.running === 1 ? '1 run going' : `${c.running} runs going`)
+  if (c?.changed) return h('span', { class: 'item-sub warn' }, 'edited here since installed')
   const n = S.envs.filter((e) => e.service === s.name && e.status?.action === 'update').length
   return n ? h('span', { class: 'item-sub warn' }, n === 1 ? '1 update available' : `${n} updates available`) : null
 }
@@ -5927,7 +5954,7 @@ function serviceAttention(s) {
 // serviceCount is what a service has defined: how many environments, or
 // that it has none to define.
 function serviceCount(s) {
-  if (!s.fields?.length) return 'built in'
+  if (!s.fields?.length && !s.custom) return 'built in'
   const n = S.envs.filter((e) => e.service === s.name).length
   return n ? String(n) : '—'
 }
@@ -5935,18 +5962,25 @@ function serviceCount(s) {
 function serviceDetail(s) {
   const envs = S.envs.filter((e) => e.service === s.name)
   const key = 'new:' + s.name
+  // An installed service keeps its secrets in envs even with no setting.
+  const withEnvs = s.fields?.length || (s.custom && !s.broken)
+  const c = s.custom ? customOf(s.name) : null
   return [
     backLink('#/services', 'Services'),
     h('div', { class: 'detail-head' },
       h('div', { class: 'grow' }, h('div', { class: 'label' }, SERVICE_GROUPS[serviceGroup(s)].name), h('h2', null, s.name)),
-      s.fields?.length && S.openForm !== key ? h('button', { class: 'btn primary', onclick: () => openForm(key) }, '+ New environment') : null),
-    h('p', { class: 'lead' }, cap(s.summary) + '.'),
+      withEnvs && S.openForm !== key ? h('button', { class: 'btn primary', onclick: () => openForm(key) }, '+ New environment') : null),
+    s.summary ? h('p', { class: 'lead' }, cap(s.summary) + '.') : null,
+    s.broken ? h('p', { class: 'form-error' }, `It does not load, so no isolation is served it: ${s.broken}`) : null,
     S.openForm === key ? block('New environment', s.name === 'skill' ? skillForm(s, null) : envForm(s, null)) : null,
-    s.fields?.length
+    withEnvs
       ? block(`Environments · ${envs.length}`, s.name === 'skill' ? skillChecked(s, envs) : null,
         envs.length ? envs.map((e) => envCard(s, e)) : h('p', { class: 'note' }, 'None yet: an isolation turns this service on with one.'))
-      : h('p', { class: 'note' }, 'Nothing to define: turn it on for an isolation.'),
-    block('In isolations', serviceUse(s)),
+      : s.broken ? null : h('p', { class: 'note' }, 'Nothing to define: turn it on for an isolation.'),
+    s.custom && !s.broken ? block('Actions', customActions(c)) : null,
+    s.custom && !s.broken ? block('Latest runs', customRuns(s)) : null,
+    s.custom ? block('Package', customPackage(s, c)) : null,
+    s.broken ? null : block('In isolations', serviceUse(s)),
   ]
 }
 
@@ -5978,6 +6012,7 @@ function envCard(s, e) {
   if (S.openForm === k('edit')) open = s.name === 'skill' ? skillForm(s, e) : envForm(s, e)
   else if (S.openForm === k('review') && S.checkOut) open = skillReview(s, e)
   else if (S.openForm === k('secret')) open = secretForm(s, e)
+  else if (S.openForm === k('run')) open = runForm(s, e)
   else if (S.openForm === k('login') && S.login) open = loginForm(s, e)
   else if (S.openForm === k('check') && S.checkOut) {
     open = h('div', { class: 'out' + (S.checkOut.error ? ' bad' : '') },
@@ -5993,11 +6028,12 @@ function envCard(s, e) {
     s.name === 'skill' ? skillConfig(e) : envConfig(s, e.config),
     open || h('div', { class: 'actions' },
       e.status?.action === 'update' ? h('button', { class: 'btn primary', onclick: () => checkEnv(s, e, k('review')) }, 'Review update') : null,
+      s.custom ? h('button', { class: 'btn', onclick: () => openForm(k('run')) }, 'Run') : null,
       h('button', { class: 'btn', onclick: () => openForm(k('edit')) }, 'Edit'),
       s.secrets?.length ? h('button', {
         class: 'btn', onclick: () => s.login ? startLogin(s, e, k('login')) : openForm(k('secret')),
       }, s.login ? 'Log in' : 'Secret') : null,
-      h('button', { class: 'btn', onclick: () => checkEnv(s, e, k('check')) }, 'Check'),
+      !s.custom || customAction(s, 'check') ? h('button', { class: 'btn', onclick: () => checkEnv(s, e, k('check')) }, 'Check') : null,
       h('button', {
         class: 'btn ghost danger', onclick: async () => {
           const on = !e.exposed_to?.length ? ''
@@ -6020,6 +6056,10 @@ function envConfig(s, cfg) {
   const known = new Set(fields.map((f) => f.key))
   const shown = (f, v) => {
     if (typeof v === 'boolean') return v ? 'yes' : 'no'
+    if (typeof v === 'string' && v.trim().includes('\n')) {
+      const lines = v.trim().split('\n')
+      return h('span', null, h('code', null, lines[0]), h('span', { class: 'hint' }, ` and ${plural(lines.length - 1, 'line')} more`))
+    }
     if (f.key === 'color' && ICON_COLOR_NAMES.includes(v)) return h('span', { class: 'kb-pill' }, h('span', { class: 'kb-dot', style: `background: ${kbColor(v)}` }), v)
     if (Array.isArray(v)) return f.kind === 'list' ? h('span', { class: 'tags' }, v.map((x) => h('code', { class: 'tag' }, x))) : h('code', null, v.join(' '))
     if (v && typeof v === 'object') return h('code', null, JSON.stringify(v))
@@ -6121,7 +6161,13 @@ function envForm(s, e) {
 }
 
 function secretForm(s, e) {
-  const inputs = s.secrets.map((f) => ({ f, el: h('input', { type: 'password', autocomplete: 'new-password' }) }))
+  const files = new Set(s.secret_files || [])
+  const inputs = s.secrets.map((f) => ({
+    f,
+    el: files.has(f)
+      ? h('textarea', { class: 'mono secret-text', rows: 6, spellcheck: 'false', autocomplete: 'off', placeholder: 'paste it whole, every line' })
+      : h('input', { type: 'password', autocomplete: 'new-password' }),
+  }))
   const err = h('p', { class: 'form-error' })
   const save = h('button', { class: 'btn primary' }, 'Save')
   save.addEventListener('click', async () => {
@@ -6139,7 +6185,8 @@ function secretForm(s, e) {
     }
   })
   return h('div', { class: 'subform' },
-    inputs.map(({ f, el }) => h('div', { class: 'field' }, h('label', null, f), el)),
+    inputs.map(({ f, el }) => h('div', { class: 'field' }, h('label', null, s.custom ? f.toUpperCase() : f), el,
+      files.has(f) ? h('span', { class: 'hint' }, 'handed to the script as a file, its path in the variable') : null)),
     h('p', { class: 'note' }, 'Written encrypted to the Mac’s credentials file and never shown again.'), err,
     h('div', { class: 'actions' }, save,
       h('button', {
@@ -6149,6 +6196,354 @@ function secretForm(s, e) {
         },
       }, 'Clear'),
       h('button', { class: 'btn', onclick: closeForm }, 'Cancel')))
+}
+
+// ---- Installed services (psps svc): added from a folder or GitHub
+//
+// A service's folder has psps-service.toml (its actions, and the variables
+// an env sets as settings or keeps in the credentials file as secrets),
+// usage/SKILL.md, which each isolation it is on for is given, and its
+// script, run on the Mac in a sandbox that keeps psps's folders from it.
+
+const ADD_SVC = '+add'
+const customOf = (name) => (S.custom || []).find((c) => c.name === name) || null
+const customAction = (s, name) => customOf(s.name)?.manifest?.actions?.find((a) => a.name === name) || null
+
+// serviceList is the services, with any installed one that no longer
+// loads: it is not served, so /v1/services lacks it, but it is still there
+// to update or remove.
+function serviceList() {
+  const broken = (S.custom || []).filter((c) => c.error && !S.services.some((s) => s.name === c.name))
+    .map((c) => ({ name: c.name, summary: c.summary, custom: true, broken: c.error, fields: [], settings: [] }))
+  return [...S.services, ...broken]
+}
+
+async function refreshCustom() {
+  try {
+    const [custom, runs] = await Promise.all([api('GET', '/v1/custom'), api('GET', '/v1/custom/runs?limit=50')])
+    S.custom = custom || []
+    S.customRuns = runs || []
+  } catch (x) {
+    if (x instanceof Unauthorized) throw x
+    S.custom = []
+    S.customRuns = []
+  }
+}
+
+// customAdd is the page that finds the services a folder or a repository
+// has, to install those picked. What it holds lives in S.add, so a redraw
+// of the page keeps it.
+function customAdd() {
+  const st = S.add || (S.add = { from: 'github', path: '', repo: '', ref: '', gitEnv: '', found: null, picked: [], where: '', asked: null, err: '', busy: false })
+  const installed = new Set(serviceList().map((s) => s.name))
+  const found = h('div')
+  const forget = () => { if (st.found || st.err) { st.found = null; st.picked = []; st.err = ''; drawFound() } }
+  const input = (key, attrs) => {
+    const el = h('input', { class: 'mono', value: st[key], autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', ...attrs })
+    el.addEventListener('input', () => { st[key] = el.value; forget() })
+    return el
+  }
+  const enterLooks = (el) => { el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); look() } }); return el }
+  const source = () => st.from === 'folder'
+    ? { source: st.path.trim() }
+    : { source: st.repo.trim(), ...(st.ref.trim() ? { ref: st.ref.trim() } : {}), ...(st.gitEnv ? { git_env: st.gitEnv } : {}) }
+  const look = async () => {
+    const src = source()
+    if (!src.source) st.err = st.from === 'folder' ? 'Give a folder of the Mac’s.' : 'Give a repository: owner/repo.'
+    else if (st.from === 'folder' && !/^[~/]/.test(src.source)) st.err = 'Give the folder’s whole path, from / or ~.'
+    if (st.err) { drawFound(); return }
+    st.busy = true
+    st.found = null
+    drawFound()
+    try {
+      const got = await api('POST', '/v1/custom/scan', src)
+      st.found = got.services || []
+      st.where = got.where
+      st.asked = src
+      const free = st.found.filter((f) => f.name && !f.error && !installed.has(f.name))
+      st.picked = free.length === 1 ? [free[0].name] : []
+    } catch (x) {
+      if (x instanceof Unauthorized) { S.authed = false; render(); return }
+      st.err = x.message
+    }
+    st.busy = false
+    drawFound()
+  }
+  const install = async () => {
+    st.busy = true
+    st.err = ''
+    drawFound()
+    try {
+      const got = await api('POST', '/v1/custom', { ...st.asked, names: st.picked })
+      S.add = null
+      toast(`Installed ${got.map((c) => c.name).join(', ')}: give it an env, then turn it on for an isolation`)
+      await refreshServices()
+      go(svcHash(got[0].name))
+    } catch (x) {
+      if (x instanceof Unauthorized) { S.authed = false; render(); return }
+      st.err = x.message
+      st.busy = false
+      drawFound()
+    }
+  }
+  const drawFound = () => {
+    const rows = (st.found || []).map((f) => {
+      const have = !!f.name && installed.has(f.name)
+      const on = st.picked.includes(f.name)
+      return h('button', {
+        type: 'button', role: 'checkbox', 'aria-checked': on ? 'true' : 'false', class: 'skill-pick' + (on ? ' on' : ''),
+        disabled: !f.name || !!f.error || have || st.busy,
+        onclick: () => { st.picked = on ? st.picked.filter((n) => n !== f.name) : [...st.picked, f.name]; drawFound() },
+      }, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
+      h('span', { class: 'skill-pick-text' },
+        h('span', { class: 'skill-pick-line' }, h('span', { class: 'skill-pick-name' }, f.name || '(no name)'), h('span', { class: 'skill-pick-path' }, f.where)),
+        f.summary ? h('span', { class: 'hint' }, f.summary) : null,
+        f.error ? h('span', { class: 'hint warn' }, f.error) : null),
+      have ? h('span', { class: 'chip' }, 'installed') : null)
+    })
+    const n = st.picked.length
+    found.replaceChildren(h('div', null,
+      st.found ? h('div', { class: 'field' }, h('label', null, 'services'),
+        rows.length ? h('div', { class: 'skill-found', role: 'group', 'aria-label': 'Services found' }, rows) : null,
+        h('span', { class: 'hint' }, rows.length ? `${plural(rows.length, 'service')} in ${st.where}` : `No psps-service.toml in ${st.where}.`)) : null,
+      st.busy && !st.found ? h('p', { class: 'note' }, st.from === 'folder' ? 'Looking in the folder…' : 'Looking in the repository…') : null,
+      st.err ? h('p', { class: 'form-error' }, st.err) : null,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn' + (st.found ? '' : ' primary'), disabled: st.busy, onclick: look }, st.found ? 'Look again' : 'Look'),
+        st.found ? h('button', { class: 'btn primary', disabled: st.busy || !n, onclick: install }, st.busy ? 'Installing…' : n > 1 ? `Install ${n} services` : 'Install') : null)))
+  }
+  const seg = (id, label) => h('button', {
+    type: 'button', role: 'radio', class: 'btn opt' + (st.from === id ? ' on' : ''), 'aria-checked': st.from === id ? 'true' : 'false',
+    onclick: () => { if (st.from !== id) { st.from = id; st.found = null; st.picked = []; st.err = ''; renderServices() } },
+  }, label)
+  let where
+  if (st.from === 'folder') {
+    const path = input('path', { id: 'svc-path', placeholder: '~/services' })
+    where = [h('div', { class: 'field' }, h('label', { for: 'svc-path' }, 'folder'),
+      dirCompleter(path, () => '', {
+        list: (typed) => api('GET', `/v1/admin/dirs?path=${enc(typed)}`),
+        missing: 'No such directory on this Mac.',
+        onAccept: () => { st.path = path.value; forget() },
+      }),
+      h('span', { class: 'hint' }, 'a service’s folder, or one with services under it; copied as it is now'))]
+  } else {
+    const gitEnvs = S.envs.filter((x) => x.service === 'git').map((x) => x.name)
+    const gitEnv = dropdown([{ value: '', label: 'none: a public repository' }, ...gitEnvs], { value: st.gitEnv, label: 'git env' })
+    gitEnv.id = 'svc-git-env'
+    gitEnv.addEventListener('change', () => { st.gitEnv = gitEnv.value; forget() })
+    where = [h('div', { class: 'field-row' },
+      h('div', { class: 'field grow' }, h('label', { for: 'svc-repo' }, 'repository'), enterLooks(input('repo', { id: 'svc-repo', placeholder: 'owner/repo, or a github.com address' })),
+        h('span', { class: 'hint' }, 'owner/repo, or owner/repo/PATH for a folder in it')),
+      h('div', { class: 'field' }, h('label', { for: 'svc-ref' }, 'ref'), enterLooks(input('ref', { id: 'svc-ref', placeholder: 'the default branch' })),
+        h('span', { class: 'hint' }, 'a branch, tag or commit')),
+      h('div', { class: 'field' }, h('label', { for: 'svc-git-env' }, 'git env'), gitEnv,
+        h('span', { class: 'hint' }, 'for a private repository: whose token reads it')))]
+  }
+  drawFound()
+  return [
+    backLink('#/services', 'Services'),
+    h('div', { class: 'detail-head' }, h('div', { class: 'grow' }, h('div', { class: 'label' }, SERVICE_GROUPS[3].name), h('h2', null, 'Add services'))),
+    h('p', { class: 'lead' }, 'Services from a folder of the Mac’s or a GitHub repository. An isolation one is on for asks it to run an action; its script runs on the Mac with the env’s secrets, which the agents never see.'),
+    block(null, h('div', { class: 'skill-from' },
+      h('div', { class: 'field' }, h('label', null, 'from'),
+        h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Where the services are' }, seg('github', 'GitHub'), seg('folder', 'Folder on the Mac'))),
+      where, found)),
+    h('p', { class: 'note' }, 'A service is a folder with psps-service.toml (its actions, settings and secrets), usage/SKILL.md (what its isolations are told) and its script. psps svc help shows the format.'),
+  ]
+}
+
+// customPackage is where an installed service came from and what it has.
+function customPackage(s, c) {
+  if (!c) return h('p', { class: 'note' }, 'Loading…')
+  const o = c.origin || {}
+  const m = c.manifest
+  const ref = o.commit || o.ref
+  const from = o.repo
+    ? h('span', null,
+      h('a', { href: `https://github.com/${o.repo}/tree/${encodeURIComponent(ref).replaceAll('%2F', '/')}${o.sub ? '/' + o.sub : ''}`, target: '_blank', rel: 'noopener' }, o.repo + (o.sub ? '/' + o.sub : '')),
+      ` · ${o.ref}`, o.commit ? [' ', h('code', null, shortSha(o.commit))] : null,
+      o.git_env ? ` · read with git env ${o.git_env}` : null)
+    : h('code', null, o.path)
+  const vars = (list) => h('div', { class: 'svc-vars' }, list.map((v) => h('div', { class: 'svc-var' },
+    h('code', null, v.env),
+    v.file ? h('span', { class: 'chip' }, 'file') : null,
+    v.optional ? h('span', { class: 'chip' }, 'optional') : null,
+    v.default ? h('span', { class: 'hint' }, `default ${v.default}`) : null,
+    v.help ? h('span', { class: 'hint' }, v.help) : null)))
+  const updated = c.updated_at && Math.abs(new Date(c.updated_at) - new Date(c.installed_at)) > 1000
+  return [
+    c.error ? h('p', { class: 'form-error' }, c.error) : null,
+    c.changed ? h('p', { class: 'hint warn' }, 'Its folder here was edited since it was installed: an update asks before replacing the edits.') : null,
+    (c.warnings || []).map((w) => h('p', { class: 'hint warn' }, w)),
+    kv([
+      ['from', from],
+      ['installed', ago(c.installed_at)],
+      updated ? ['updated', ago(c.updated_at)] : null,
+      m ? ['runs', h('code', null, m.run.command.join(' '))] : null,
+      m?.settings?.length ? ['settings', vars(m.settings)] : null,
+      m?.secrets?.length ? ['secrets', vars(m.secrets)] : null,
+      c.running ? ['running', plural(c.running, 'run')] : null,
+    ]),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => updateCustom(s.name, false) }, o.repo ? 'Update from GitHub' : 'Update from the folder'),
+      h('button', { class: 'btn ghost danger', onclick: () => removeCustom(s.name, c) }, 'Remove')),
+  ]
+}
+
+// customActions is what an isolation may ask for: a read action an
+// isolation is on for runs unless told otherwise, a write one only once
+// allowed there.
+function customActions(c) {
+  const acts = c?.manifest?.actions || []
+  if (!acts.length) return h('p', { class: 'note' }, 'None.')
+  return [
+    h('div', { class: 'list' }, acts.map((a) => h('div', { class: 'list-row' },
+      h('span', { class: 'list-main' }, h('strong', null, a.name),
+        h('span', { class: 'list-sub' }, [a.help, a.lock ? `one at a time (lock ${a.lock})` : null, a.timeout ? `stopped after ${a.timeout}` : null].filter(Boolean).join(' · ') || null)),
+      h('span', { class: 'chip' + (a.kind === 'read' ? ' ok' : ' blocked') }, a.kind)))),
+    h('p', { class: 'note' }, 'Turned on for an isolation, its read actions are allowed there and its write actions are not, until ticked on the isolation’s services.'),
+  ]
+}
+
+async function updateCustom(name, force) {
+  toast(`Updating ${name}…`)
+  try {
+    const v = await api('POST', `/v1/custom/${enc(name)}/update`, force ? { force: true } : {})
+    toast(v.unchanged ? `${name} is up to date` : `Updated ${name}; isolations it is on for are given its usage again`)
+    await refreshServices()
+  } catch (x) {
+    if (x instanceof Unauthorized) { S.authed = false; render(); return }
+    if (!force && /--force/.test(x.message)) {
+      S.toast = null
+      renderToast()
+      if (await ask({ title: `Replace the edits to ${name}?`, body: x.message.replace(/: give --force.*$/, '.'), ok: 'Replace them', danger: true })) await updateCustom(name, true)
+      return
+    }
+    toast(x.message, true)
+  }
+}
+
+async function removeCustom(name, c) {
+  const envs = c?.envs || []
+  const body = (envs.length ? `Its envs (${envs.join(', ')}) go with it, their secrets too. ` : '') + 'The isolations it is on for stop serving it.'
+  if (!await ask({ title: `Remove ${name}?`, body, ok: 'Remove', danger: true })) return
+  await guarded(async () => {
+    await api('DELETE', `/v1/custom/${enc(name)}` + (envs.length ? '?force=1' : ''))
+    toast(`Removed ${name}`)
+    go('#/services')
+    await refreshServices()
+  })
+}
+
+const RUN_CHIP = { running: 'working', done: 'ok', failed: 'error', timeout: 'error', cancelled: 'blocked', lost: 'error' }
+const runChip = (r) => h('span', { class: 'chip ' + (RUN_CHIP[r.state] || '') }, r.state === 'failed' && r.exit_code != null ? `exit ${r.exit_code}` : r.state)
+
+function runTook(r) {
+  const s = (new Date(r.ended_at || Date.now()) - new Date(r.started_at)) / 1000
+  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
+  return `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`
+}
+
+// runView is a run with what it printed (secrets taken out by the daemon).
+function runView(r) {
+  const ok = r.state === 'done' || r.state === 'running'
+  return h('div', { class: 'out run-out' + (ok ? '' : ' bad') },
+    h('div', { class: 'run-head' }, runChip(r),
+      h('span', { class: 'note' }, `run ${r.run} · ${r.action} on ${r.env} · ${r.state === 'running' ? 'for ' : ''}${runTook(r)}`),
+      r.state === 'running' ? h('button', { class: 'btn ghost danger', onclick: () => cancelRun(r.run) }, 'Cancel') : null),
+    r.error ? h('p', { class: 'hint warn' }, r.error) : null,
+    r.stdout ? h('pre', null, r.stdout) : null,
+    r.stderr ? [h('div', { class: 'label' }, 'stderr'), h('pre', { class: 'stderr' }, r.stderr)] : null,
+    !r.stdout && !r.stderr ? h('p', { class: 'note' }, r.state === 'running' ? 'Nothing printed yet.' : 'It printed nothing.') : null,
+    r.note && r.state !== 'running' ? h('p', { class: 'note' }, r.note) : null)
+}
+
+async function cancelRun(id) {
+  if (!await ask({ title: `Cancel run ${id}?`, body: 'Its script is sent TERM, and KILL if it is still there 10 seconds later. What it has done so far stays done.', ok: 'Cancel the run', cancel: 'Keep it', danger: true })) return
+  await guarded(() => api('POST', `/v1/custom/runs/${id}/cancel`))
+}
+
+// followRun reads a run again as it goes on, while alive() says it is
+// still shown, and hands each read to set.
+async function followRun(id, alive, set) {
+  for (let wait = 0; alive(); wait = 5) {
+    let r
+    try {
+      r = await api('GET', `/v1/custom/runs/${id}` + (wait ? `?wait=${wait}` : ''))
+    } catch (x) {
+      if (x instanceof Unauthorized) { S.authed = false; render(); return }
+      toast(x.message, true)
+      return
+    }
+    if (!alive()) return
+    set(r)
+    if (S.view === 'services' && !editing('services')) renderServices()
+    if (r.state !== 'running') return
+  }
+}
+
+// customRuns is a service's latest runs; one opens to what it printed.
+function customRuns(s) {
+  const runs = (S.customRuns || []).filter((r) => r.service === s.name)
+  if (!runs.length) return h('p', { class: 'note' }, 'None yet. An agent runs an action at $PSPS_SVC_URL, the operator with Run on an env, or psps svc run.')
+  return h('div', { class: 'list' }, runs.map((r) => {
+    const open = S.runOpen?.id === r.run
+    const who = r.isolation ? `${r.isolation}${r.agent ? ' · ' + r.agent : ''}` : 'the operator'
+    const row = h('button', {
+      type: 'button', class: 'list-row link run-row', 'aria-expanded': String(open),
+      onclick: () => {
+        if (open) { S.runOpen = null; renderServices(); return }
+        const id = r.run
+        S.runOpen = { id, run: null }
+        renderServices()
+        followRun(id, () => S.runOpen?.id === id, (got) => { S.runOpen.run = got })
+      },
+    }, h('span', { class: 'list-main' }, h('strong', null, `${r.action} · ${r.env}`),
+      h('span', { class: 'list-sub' }, `run ${r.run} · ${who} · ${ago(r.started_at)}${r.state === 'running' ? '' : ' · took ' + runTook(r)}`)),
+    runChip(r), icon(open ? 'chevron-up' : 'chevron-down'))
+    return open ? [row, h('div', { class: 'run-open' }, S.runOpen.run ? runView(S.runOpen.run) : h('p', { class: 'note' }, 'Loading…'))] : row
+  }))
+}
+
+// runForm runs one of a service's actions with an env, as an agent would.
+function runForm(s, e) {
+  const acts = customOf(s.name)?.manifest?.actions || []
+  const st = S.runForm?.key === S.openForm ? S.runForm : (S.runForm = { key: S.openForm, action: acts[0]?.name || '', input: '', run: null, err: '', busy: false })
+  const act = acts.find((a) => a.name === st.action)
+  const action = dropdown(acts.map((a) => ({ value: a.name, label: `${a.name} (${a.kind})` })), { value: st.action, label: 'action' })
+  action.addEventListener('change', () => { st.action = action.value; rerender() })
+  const input = h('textarea', { class: 'mono', rows: 3, placeholder: '{}', spellcheck: 'false', autocomplete: 'off', value: st.input, 'aria-label': 'Input' })
+  input.addEventListener('input', () => { st.input = input.value })
+  const run = async () => {
+    let body
+    if (st.input.trim()) {
+      try { body = JSON.parse(st.input) } catch { st.err = 'The input is not JSON.'; rerender(); return }
+    }
+    if (act?.kind !== 'read' && !await ask({ title: `Run ${st.action} with ${e.name}?`, body: `A write action of ${s.name}: its script runs now, on the Mac, with ${e.name}’s secrets.`, ok: 'Run' })) return
+    st.busy = true
+    st.err = ''
+    st.run = null
+    rerender()
+    try {
+      st.run = await api('POST', `/v1/custom/${enc(s.name)}/run`, { env: e.name, action: st.action, input: body, wait: 5 })
+      if (st.run.state === 'running') followRun(st.run.run, () => S.runForm === st && S.openForm === st.key, (got) => { st.run = got })
+      guarded(refreshCustom)
+    } catch (x) {
+      if (x instanceof Unauthorized) { S.authed = false; render(); return }
+      st.err = x.message
+    }
+    st.busy = false
+    rerender()
+  }
+  return h('div', { class: 'subform' },
+    h('div', { class: 'field' }, h('label', null, 'action'), action, act?.help ? h('span', { class: 'hint' }, act.help) : null),
+    h('div', { class: 'field' }, h('label', null, 'input'), input, h('span', { class: 'hint' }, 'JSON, on the script’s stdin; none is {}')),
+    st.err ? h('p', { class: 'form-error' }, st.err) : null,
+    st.run ? runView(st.run) : null,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', disabled: st.busy || !st.action, onclick: run }, st.busy ? 'Running…' : 'Run'),
+      h('button', { class: 'btn', onclick: closeForm }, 'Close')))
 }
 
 async function startLogin(s, e, key) {

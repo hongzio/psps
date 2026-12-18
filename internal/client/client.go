@@ -634,3 +634,61 @@ func (c *Client) Expose(ctx context.Context, iso, service string, req api.Expose
 func (c *Client) Unexpose(ctx context.Context, iso, service string) error {
 	return c.do(ctx, "DELETE", "/v1/isolations/"+url.PathEscape(iso)+"/services/"+url.PathEscape(service), nil, nil)
 }
+
+func (c *Client) CustomServices(ctx context.Context) ([]api.CustomService, error) {
+	var v []api.CustomService
+	return v, c.do(ctx, "GET", "/v1/custom", nil, &v)
+}
+
+func (c *Client) ScanCustom(ctx context.Context, req api.CustomSource) (api.CustomScan, error) {
+	var v api.CustomScan
+	return v, c.do(ctx, "POST", "/v1/custom/scan", req, &v)
+}
+
+func (c *Client) InstallCustom(ctx context.Context, req api.CustomInstall) ([]api.CustomService, error) {
+	var v []api.CustomService
+	return v, c.do(ctx, "POST", "/v1/custom", req, &v)
+}
+
+func (c *Client) UpdateCustom(ctx context.Context, name string, req api.CustomUpdate) (api.CustomService, error) {
+	var v api.CustomService
+	return v, c.do(ctx, "POST", "/v1/custom/"+url.PathEscape(name)+"/update", req, &v)
+}
+
+func (c *Client) RemoveCustom(ctx context.Context, name string, force bool) error {
+	q := ""
+	if force {
+		q = "?force=1"
+	}
+	return c.do(ctx, "DELETE", "/v1/custom/"+url.PathEscape(name)+q, nil, nil)
+}
+
+func (c *Client) RunCustom(ctx context.Context, name string, req api.CustomRunRequest) (api.CustomRun, error) {
+	var v api.CustomRun
+	return v, c.do(ctx, "POST", "/v1/custom/"+url.PathEscape(name)+"/run", req, &v)
+}
+
+func (c *Client) CustomRuns(ctx context.Context, service, iso string, limit int) ([]api.CustomRun, error) {
+	var v []api.CustomRun
+	q := url.Values{}
+	if service != "" {
+		q.Set("service", service)
+	}
+	if iso != "" {
+		q.Set("isolation", iso)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	return v, c.do(ctx, "GET", "/v1/custom/runs?"+q.Encode(), nil, &v)
+}
+
+func (c *Client) CustomRun(ctx context.Context, id int64, wait int) (api.CustomRun, error) {
+	var v api.CustomRun
+	return v, c.do(ctx, "GET", fmt.Sprintf("/v1/custom/runs/%d?wait=%d", id, wait), nil, &v)
+}
+
+func (c *Client) CancelCustomRun(ctx context.Context, id int64) (api.CustomRun, error) {
+	var v api.CustomRun
+	return v, c.do(ctx, "POST", fmt.Sprintf("/v1/custom/runs/%d/cancel", id), nil, &v)
+}

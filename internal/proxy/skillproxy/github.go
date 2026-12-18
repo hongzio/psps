@@ -660,9 +660,22 @@ func orTop(p string) string {
 	return p
 }
 
+// limits bound what files reads: a skill's, unless another kind of folder
+// is fetched (a custom service's), which says what it is called.
+type limits struct {
+	what               string
+	files, file, total int
+}
+
+var skillLimits = limits{what: "skill", files: maxFiles, file: maxFileBytes, total: maxBytes}
+
 // files reads the files under p in the repository's tarball at r's
 // commit. A link is refused, as it is in a folder of the Mac's.
 func (g github) files(ctx context.Context, r resolved, p string) ([]File, error) {
+	return g.filesWithin(ctx, r, p, skillLimits)
+}
+
+func (g github) filesWithin(ctx context.Context, r resolved, p string, lim limits) ([]File, error) {
 	res, err := g.open(ctx, g.api+"/repos/"+r.Repo+"/tarball/"+r.commit)
 	if err != nil {
 		if errors.Is(err, errMissing) {
@@ -716,21 +729,21 @@ func (g github) files(ctx context.Context, r resolved, p string) ([]File, error)
 		case tar.TypeDir:
 			continue
 		case tar.TypeSymlink, tar.TypeLink:
-			return nil, proxy.Deny("%s/%s is a link: a skill is copied as it is, so the file itself must be there", where, rel)
+			return nil, proxy.Deny("%s/%s is a link: a %s is copied as it is, so the file itself must be there", where, rel, lim.what)
 		case tar.TypeReg, '\x00': // the old spelling of a file
 		default:
 			return nil, proxy.Deny("%s/%s is not a file or a folder", where, rel)
 		}
-		if h.Size > maxFileBytes {
-			return nil, proxy.Deny("%s/%s is %d KiB; a skill's file may be up to %d KiB", where, rel, h.Size>>10, maxFileBytes>>10)
+		if h.Size > int64(lim.file) {
+			return nil, proxy.Deny("%s/%s is %d KiB; a %s's file may be up to %d KiB", where, rel, h.Size>>10, lim.what, lim.file>>10)
 		}
-		b, err := io.ReadAll(io.LimitReader(tr, maxFileBytes+1))
+		b, err := io.ReadAll(io.LimitReader(tr, int64(lim.file)+1))
 		if err != nil {
 			return nil, proxy.Deny("GitHub's tarball of %s could not be read: %v", r.Repo, err)
 		}
 		total += len(b)
-		if len(out) >= maxFiles || total > maxBytes {
-			return nil, proxy.Deny("%s holds more than %d files or %d MiB", where, maxFiles, maxBytes>>20)
+		if len(out) >= lim.files || total > lim.total {
+			return nil, proxy.Deny("%s holds more than %d files or %d MiB", where, lim.files, lim.total>>20)
 		}
 		out = append(out, File{Path: rel, Exec: h.Mode&0o111 != 0, Content: b})
 	}

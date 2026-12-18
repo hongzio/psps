@@ -54,6 +54,44 @@ var Optional = map[string][]string{
 // hand, so the fix a refusal names is the login.
 var LoginServices = map[string]bool{"notion": true, "linear": true}
 
+// added holds the fields of services that come and go while the daemon
+// runs (custom services, installed by the operator), beside Fields.
+var added = struct {
+	sync.RWMutex
+	fields map[string][]string
+}{fields: map[string][]string{}}
+
+// Add says what the section of a service psps does not ship must hold; no
+// fields, and it keeps none.
+func Add(service string, fields []string) {
+	added.Lock()
+	defer added.Unlock()
+	if len(fields) == 0 {
+		delete(added.fields, service)
+		return
+	}
+	added.fields[service] = append([]string(nil), fields...)
+}
+
+// Drop forgets a service Add described.
+func Drop(service string) {
+	added.Lock()
+	defer added.Unlock()
+	delete(added.fields, service)
+}
+
+// FieldsOf is what service's section must hold, and whether it keeps one:
+// Fields for psps's own services, what Add said for the others.
+func FieldsOf(service string) ([]string, bool) {
+	if f, ok := Fields[service]; ok {
+		return f, true
+	}
+	added.RLock()
+	defer added.RUnlock()
+	f, ok := added.fields[service]
+	return f, ok
+}
+
 // Denied is a refusal whose Reason is fit to show the operator — and the
 // agent, through a proxy's error — as the exact fix.
 type Denied struct{ Reason string }
@@ -78,7 +116,8 @@ func (s *Store) Stanza(service, env string) string {
 			service, env, section(service, env), s.Path)
 	}
 	var lines []string
-	for _, f := range Fields[service] {
+	fields, _ := FieldsOf(service)
+	for _, f := range fields {
 		lines = append(lines, f+" = <"+f+">")
 	}
 	return fmt.Sprintf("add to %s (mode 0600):\n[%s]\n%s\nor run `psps env secret %s %s`",
@@ -196,7 +235,8 @@ func (s *Store) Read(service, env string) (map[string]string, error) {
 	}
 	values := map[string]string{}
 	var missing []string
-	for _, k := range Fields[service] {
+	fields, _ := FieldsOf(service)
+	for _, k := range fields {
 		if v := strings.TrimSpace(sec[k]); v != "" {
 			values[k] = v
 		} else {
@@ -218,15 +258,16 @@ func (s *Store) Read(service, env string) (map[string]string, error) {
 // Status says which of the service's required fields are set, without
 // returning any value: what a settings screen may show.
 func (s *Store) Status(service, env string) (missing []string, err error) {
+	fields, _ := FieldsOf(service)
 	f, err := s.load()
 	if errors.Is(err, os.ErrNotExist) {
-		return Fields[service], nil
+		return fields, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	sec := f.sections[section(service, env)]
-	for _, k := range Fields[service] {
+	for _, k := range fields {
 		if strings.TrimSpace(sec[k]) == "" {
 			missing = append(missing, k)
 		}

@@ -3,11 +3,13 @@
 package api
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/hongzio/psps/internal/driver"
 	"github.com/hongzio/psps/internal/event"
 	"github.com/hongzio/psps/internal/proxy"
+	"github.com/hongzio/psps/internal/proxy/customproxy"
 	"github.com/hongzio/psps/internal/store"
 )
 
@@ -789,6 +791,10 @@ type Service struct {
 	Forwards bool `json:"forwards,omitempty"`
 	// OneEnv means an isolation has it with exactly one env (control).
 	OneEnv bool `json:"one_env,omitempty"`
+	// Custom means the operator installed it (psps svc); SecretFiles are
+	// its secrets that span lines (a key), for forms to give a box.
+	Custom      bool     `json:"custom,omitempty"`
+	SecretFiles []string `json:"secret_files,omitempty"`
 }
 
 // Env is an env definition as clients see it: never the secret, only
@@ -1190,4 +1196,85 @@ type TaskOutput struct {
 	// runs, and only in a Linux isolation.
 	Running bool     `json:"running,omitempty"`
 	Writes  []string `json:"writes,omitempty"`
+}
+
+// CustomService is a service the operator installed, as `psps svc ls`
+// shows it. Error is why its folder does not load now (it is not served);
+// Changed, that its files were edited on the Mac since it was installed.
+type CustomService struct {
+	Name        string                `json:"name"`
+	Summary     string                `json:"summary,omitempty"`
+	Origin      customproxy.Origin    `json:"origin"`
+	Manifest    *customproxy.Manifest `json:"manifest,omitempty"`
+	Error       string                `json:"error,omitempty"`
+	Changed     bool                  `json:"changed,omitempty"`
+	Warnings    []string              `json:"warnings,omitempty"`
+	Envs        []string              `json:"envs"`
+	Running     int                   `json:"running,omitempty"`
+	InstalledAt time.Time             `json:"installed_at"`
+	UpdatedAt   time.Time             `json:"updated_at"`
+	// Unchanged answers an update that found nothing new.
+	Unchanged bool `json:"unchanged,omitempty"`
+}
+
+// CustomSource is a source to look in: a folder of the Mac's (absolute) or
+// a GitHub repository, with the ref to read and the git env whose token
+// reads a private one.
+type CustomSource struct {
+	Source string `json:"source"`
+	Ref    string `json:"ref,omitempty"`
+	GitEnv string `json:"git_env,omitempty"`
+}
+
+// CustomScan is what a source has.
+type CustomScan struct {
+	Where    string              `json:"where"`
+	Services []customproxy.Found `json:"services"`
+}
+
+// CustomInstall installs the services named (all of them with All, the
+// only one when the source has one) from a source.
+type CustomInstall struct {
+	CustomSource
+	Names []string `json:"names,omitempty"`
+	All   bool     `json:"all,omitempty"`
+}
+
+// CustomUpdate fetches an installed service again from where it came
+// from: Ref follows another ref, GitEnv reads with another git env's token
+// ("" unauthenticated), Force replaces an edit made on the Mac.
+type CustomUpdate struct {
+	Ref    string  `json:"ref,omitempty"`
+	GitEnv *string `json:"git_env,omitempty"`
+	Force  bool    `json:"force,omitempty"`
+}
+
+// CustomRunRequest is an action the operator runs, as an agent would.
+type CustomRunRequest struct {
+	Env    string          `json:"env"`
+	Action string          `json:"action"`
+	Input  json.RawMessage `json:"input,omitempty"`
+	// Wait is how many seconds to wait for it to end (0: the default).
+	Wait int `json:"wait,omitempty"`
+}
+
+// CustomRun is a run of an action, with what it printed. State is its
+// status; ExitCode is the script's, once it has ended.
+type CustomRun struct {
+	Run       int64      `json:"run"`
+	Service   string     `json:"service"`
+	Env       string     `json:"env"`
+	Action    string     `json:"action"`
+	State     string     `json:"state"`
+	ExitCode  *int       `json:"exit_code,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	Stdout    string     `json:"stdout"`
+	Stderr    string     `json:"stderr"`
+	StdoutCut int64      `json:"stdout_cut,omitempty"`
+	StderrCut int64      `json:"stderr_cut,omitempty"`
+	Note      string     `json:"note,omitempty"`
+	Isolation string     `json:"isolation,omitempty"`
+	Agent     string     `json:"agent,omitempty"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
 }

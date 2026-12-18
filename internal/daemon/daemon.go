@@ -70,6 +70,12 @@ func Run(ctx context.Context, p paths.Paths, logger *log.Logger) error {
 	// its state directory, so a second daemon (a dev one) cannot drop them.
 	m := NewManager(ctx, st, cli, pf.Client{Socket: pf.SocketPath, Owner: p.State}, logger)
 	m.SetProxies(services.Registry(), p.CredStore())
+	if exe, err := os.Executable(); err != nil {
+		logger.Printf("custom services are off: %v", err)
+	} else {
+		m.SetCustom(CustomConfig{Dir: p.CustomServices(), Runs: filepath.Join(p.State, "runs"), State: filepath.Join(p.Data, "services"),
+			Deny: []string{p.Config, p.Data, p.State}, Supervisor: []string{exe, SupervisorCommand}})
+	}
 	m.hostRoot = filepath.Join(p.State, "host")
 	m.attachDir = filepath.Join(p.Data, "attachments")
 	// An agent on the Mac reads its images here, given it at launch.
@@ -85,10 +91,14 @@ func Run(ctx context.Context, p paths.Paths, logger *log.Logger) error {
 		}
 		m.sweepSides()
 	}()
-	m.loops.Add(4)
+	m.loops.Add(5)
 	go func() {
 		defer m.loops.Done()
 		m.RunCrons()
+	}()
+	go func() {
+		defer m.loops.Done()
+		m.RunCustom()
 	}()
 	go func() {
 		defer m.loops.Done()

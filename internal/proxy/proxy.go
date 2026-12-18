@@ -144,6 +144,9 @@ type Field struct {
 	// Path is a String naming a directory on the Mac: the CLI makes a
 	// relative one absolute from where it runs, not where the daemon does.
 	Path bool `json:"path,omitempty"`
+	// Multiline is a String that may span lines (a known_hosts): forms
+	// give it a box, and the CLI reads it from a file given as @FILE.
+	Multiline bool `json:"multiline,omitempty"`
 }
 
 // Cap is one capability a List entry may keep, and what it allows.

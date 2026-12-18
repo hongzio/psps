@@ -19,7 +19,6 @@ import (
 	"github.com/hongzio/psps/internal/paths"
 	"github.com/hongzio/psps/internal/proxy"
 	"github.com/hongzio/psps/internal/proxy/portproxy"
-	"github.com/hongzio/psps/internal/services"
 )
 
 func isoCmd(p paths.Paths, args []string) error {
@@ -293,12 +292,11 @@ func isoCmd(p paths.Paths, args []string) error {
 		if err != nil {
 			return err
 		}
-		reg := services.Registry()
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "SERVICE\tSTATE\tENVS\tDEFAULT\tSETTINGS\tIN THE ISOLATION")
 		for _, x := range xs {
 			where := ""
-			if svc, err := reg.Get(x.Service); err == nil {
+			if svc, err := serviceNamed(ctx, c, x.Service); err == nil {
 				var addrs []string
 				for _, port := range svc.Ports() {
 					addrs = append(addrs, fmt.Sprintf("127.0.0.1:%d", port))
@@ -342,7 +340,7 @@ func isoCmd(p paths.Paths, args []string) error {
 		if len(args) < 3 {
 			return errors.New("usage: psps iso expose NAME SERVICE [ENV,...] [--only] [--default-env ENV] [flags]  (psps env help SERVICE)")
 		}
-		svc, err := services.Registry().Get(args[2])
+		svc, err := serviceNamed(ctx, c, args[2])
 		if err != nil {
 			return err
 		}
@@ -384,7 +382,7 @@ func isoCmd(p paths.Paths, args []string) error {
 			return errors.New("usage: psps iso unexpose NAME SERVICE [ENV,...]")
 		}
 		if len(pos) == 3 {
-			svc, err := services.Registry().Get(pos[1])
+			svc, err := serviceNamed(ctx, c, pos[1])
 			if err != nil {
 				return err
 			}
@@ -409,7 +407,7 @@ func isoCmd(p paths.Paths, args []string) error {
 		if err := c.Unexpose(ctx, pos[0], pos[1]); err != nil {
 			return err
 		}
-		if svc, err := services.Registry().Get(pos[1]); err == nil {
+		if svc, err := serviceNamed(ctx, c, pos[1]); err == nil {
 			if _, ok := svc.(proxy.Mounter); ok {
 				fmt.Printf("%s is off for %s; its container was replaced without the shared folders, so running agents ended and start again on their next message\n", pos[1], pos[0])
 				return nil
