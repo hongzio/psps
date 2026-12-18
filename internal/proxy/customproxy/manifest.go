@@ -83,10 +83,28 @@ const (
 )
 
 // Limit is how long a run of the action may take.
-func (a Action) Limit() time.Duration { return a.timeout }
+func (a Action) Limit() time.Duration {
+	if a.timeout > 0 {
+		return a.timeout
+	}
+	// A manifest that came as JSON (the daemon's answer) was checked
+	// where it was read, and keeps only what it says.
+	if d, err := time.ParseDuration(a.Timeout); err == nil && d > 0 {
+		return d
+	}
+	return DefaultTimeout
+}
 
 // OutputLimit is how much of each of stdout and stderr is kept.
-func (a Action) OutputLimit() int64 { return a.maxOutput }
+func (a Action) OutputLimit() int64 {
+	if a.maxOutput > 0 {
+		return a.maxOutput
+	}
+	if n, ok := parseSize(a.MaxOutput); ok && n > 0 {
+		return n
+	}
+	return DefaultMaxOutput
+}
 
 // Run is how an action runs: Command, with the action's name after it,
 // in the service's folder.

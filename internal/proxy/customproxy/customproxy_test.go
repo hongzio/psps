@@ -364,3 +364,27 @@ cat "$SSH_KEY"
 		}
 	}
 }
+
+// A manifest that came as JSON, as the CLI gets it from the daemon, says
+// the same limits.
+func TestAManifestsLimitsSurviveJSON(t *testing.T) {
+	m, err := ParseManifest("x", []byte("name = \"x\"\nsummary = \"x\"\n[[action]]\nname = \"a\"\ntimeout = \"20m\"\nmax_output = \"4MiB\"\n[[action]]\nname = \"b\"\n[run]\ncommand = [\"/bin/echo\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(m)
+	var back Manifest
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct {
+		limit time.Duration
+		out   int64
+	}{{20 * time.Minute, 4 << 20}, {DefaultTimeout, DefaultMaxOutput}} {
+		for _, a := range []Action{m.Actions[i], back.Actions[i]} {
+			if a.Limit() != want.limit || a.OutputLimit() != want.out {
+				t.Errorf("%s: %s %d, want %s %d", a.Name, a.Limit(), a.OutputLimit(), want.limit, want.out)
+			}
+		}
+	}
+}
