@@ -2054,7 +2054,7 @@ An agent asks at its own address, from an isolation the service is on for:
 
 ```sh
 curl -sS "$PSPS_SVC_URL/deploy/prod/logs" --json '{"lines": 200}'
-curl -sS "$PSPS_SVC_URL/runs/42?wait=300"    # one still running, waited for
+curl -sS "$PSPS_SVC_URL/runs/42?wait=100"    # one still running, waited for
 curl -sS -X DELETE "$PSPS_SVC_URL/runs/42"   # ...or stopped
 curl -sS "$PSPS_SVC_URL"                     # what it may ask for here
 ```

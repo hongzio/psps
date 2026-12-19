@@ -199,7 +199,7 @@ func (s *Service) here(v proxy.View) string {
 	}
 	fmt.Fprintf(&b, "    curl -sS \"$PSPS_SVC_URL/%s/%s/ACTION\" --json '{...}'\n\n", name, env)
 	b.WriteString("The answer is JSON: `state` (done, failed, timeout, cancelled, or running), `exit_code`, `stdout`, `stderr`. ")
-	b.WriteString("psps waits up to 90 seconds (`?wait=SECONDS`, up to 540); an action still running then answers with its `run` number: wait for it again with `curl -sS \"$PSPS_SVC_URL/runs/N?wait=300\"`. ")
+	b.WriteString("psps waits up to 90 seconds (`?wait=SECONDS`, up to 540); an action still running then answers with its `run` number: wait for it again, as often as it takes, with `curl -sS \"$PSPS_SVC_URL/runs/N?wait=100\"`. ")
 	b.WriteString("It keeps running whether or not you wait, so do not ask for a write action again because an answer is slow: wait for the run instead.\n\n")
 	var envs []string
 	for _, n := range v.Exposure.Envs {

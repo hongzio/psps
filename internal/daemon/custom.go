@@ -699,9 +699,9 @@ func (m *Manager) startCustomRun(service, env, action string, caller runCaller, 
 	for _, r := range live {
 		if a.Lock != "" && r.Service == service && r.Env == env && r.Lock == a.Lock {
 			c.mu.Unlock()
-			wait := fmt.Sprintf("GET $PSPS_SVC_URL/runs/%d?wait=300", r.ID)
+			wait := fmt.Sprintf("GET $PSPS_SVC_URL/runs/%d?wait=100", r.ID)
 			if caller.iso() == "" {
-				wait = fmt.Sprintf("psps svc log %d --wait 300", r.ID)
+				wait = fmt.Sprintf("psps svc log %d --wait 100", r.ID)
 			}
 			return store.CustomRun{}, httpError{http.StatusConflict, fmt.Errorf("svc: run %d (%s %s, %s, started %s ago) holds lock %s, which %s needs; wait for it with %s rather than asking again",
 				r.ID, r.Action, r.Env, m.runWho(r), time.Since(r.StartedAt).Round(time.Second), a.Lock, action, wait)}
@@ -965,9 +965,9 @@ func (m *Manager) runAnswer(r store.CustomRun, forAgent bool) api.CustomRun {
 	switch r.Status {
 	case store.RunRunning:
 		if forAgent {
-			v.Note = fmt.Sprintf(`still running; wait for it with curl -sS %s?wait=300", and do not ask for it again`, where)
+			v.Note = fmt.Sprintf(`still running; wait for it with curl -sS %s?wait=100", again as often as it takes, and do not ask for it again`, where)
 		} else {
-			v.Note = fmt.Sprintf("still running; psps svc log %d --wait 300 waits for it", r.ID)
+			v.Note = fmt.Sprintf("still running; psps svc log %d --wait 100 waits for it", r.ID)
 		}
 	case store.RunLost:
 		v.Note = "what this run did is not known: check before running it again"
