@@ -112,6 +112,10 @@ func Run(ctx context.Context, p paths.Paths, logger *log.Logger) error {
 		defer m.loops.Done()
 		m.RunAutocompact()
 	}()
+	go func() {
+		defer m.loops.Done()
+		m.RunClocks()
+	}()
 
 	srv := &http.Server{Handler: m.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	webSrv, err := startWeb(p, m, logger)

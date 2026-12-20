@@ -98,7 +98,16 @@ func (r *runtime) autocompact(now time.Time, quiet time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a := r.agent
-	if a.ArchivedAt != nil || a.MadeBy != "" || a.LastMessageAt == nil || now.Sub(*a.LastMessageAt) < quiet {
+	if a.ArchivedAt != nil || a.MadeBy != "" || a.LastMessageAt == nil {
+		return
+	}
+	// A message is stamped with its VM's clock, which may be behind the
+	// Mac's (clocks.go): one taken in since is no older than then.
+	last := *a.LastMessageAt
+	if r.heardAt.After(last) {
+		last = r.heardAt
+	}
+	if now.Sub(last) < quiet {
 		return
 	}
 	if !r.caughtUp || r.problem != "" {
@@ -120,12 +129,12 @@ func (r *runtime) autocompact(now time.Time, quiet time.Duration) {
 	if by, err := r.m.store.WatchesBy(a.ID); err != nil || len(by) > 0 {
 		return
 	}
-	last, ok, err := r.m.store.LastUserText(a.ID)
+	text, ok, err := r.m.store.LastUserText(a.ID)
 	if err != nil {
 		r.m.log.Printf("agent %s: autocompact: %v", a.ID, err)
 		return
 	}
-	if !ok || strings.TrimSpace(last) == store.CompactCommand {
+	if !ok || strings.TrimSpace(text) == store.CompactCommand {
 		return
 	}
 	if err := r.sendLocked(store.CompactCommand); err != nil {
@@ -133,7 +142,7 @@ func (r *runtime) autocompact(now time.Time, quiet time.Duration) {
 		return
 	}
 	r.autoCompact = true
-	r.m.log.Printf("agent %s: autocompact: /compact sent, its last message %s ago", a.ID, now.Sub(*a.LastMessageAt).Round(time.Minute))
+	r.m.log.Printf("agent %s: autocompact: /compact sent, its last message %s ago", a.ID, now.Sub(last).Round(time.Minute))
 }
 
 // compacting is whether the turn the agent is in is autocompact's.

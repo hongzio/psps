@@ -319,7 +319,9 @@ left to their lead, and an agent in an open watch, watched or watching, to
 the watch: its `/compact` would be taken for the work watched. That turn does not unpark a parked agent, mark it
 unread, or send its next auto todo. No `/compact`, yours or autocompact's,
 counts as a message: the sidebar's age of an agent's last message, and the
-minutes autocompact waits, are from the one before it. The API is `GET|PUT /v1/autocompact`
+minutes autocompact waits, are from the one before it. A message is
+never older to autocompact than when the daemon took it in, whatever
+its VM's clock stamped it with. The API is `GET|PUT /v1/autocompact`
 (`{"on": true, "minutes": 30}`).
 
 #### Admin mode
@@ -588,7 +590,10 @@ it). A container isolation can move to krun later (Moving to krun, below):
   about a gigabyte; one that no isolation is on and that is not the
   current psps's is removed when the daemon starts and after an upgrade, a
   migration or an `iso rm` (the daemon log says which). Container's images
-  are left to container.
+  are left to container. A VM's clock stands still while the Mac sleeps,
+  so once a minute, and when the daemon starts, psps sets each running
+  VM's clock to the Mac's when they are more than a second apart, and the
+  daemon log says by how much.
 
 Both run the same image, the same shim and the same agents, and everything
 else (proxies, forwards, jobs, shares) is the same for both.

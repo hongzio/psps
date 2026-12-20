@@ -113,6 +113,9 @@ type runtime struct {
 	// has not ended yet (autocompact.go). That turn unparks it not, nor
 	// makes its oldest auto todo due.
 	autoCompact bool
+	// heardAt is the Mac's time when the daemon took in the agent's last
+	// message, which is stamped with its VM's clock (autocompact.go).
+	heardAt time.Time
 }
 
 // overtime is where an agent's turn stopped at its limit is: asked to stop
@@ -390,6 +393,7 @@ func (r *runtime) observe(rec shimproto.Record, liveAfter int64, item, peer stri
 				if store.IsMessage(e) && !e.Time.IsZero() {
 					t := e.Time
 					r.agent.LastMessageAt = &t
+					r.heardAt = time.Now()
 				}
 				r.m.hub.publish(e)
 			}

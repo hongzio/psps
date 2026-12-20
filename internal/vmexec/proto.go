@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
 // Port is the vsock port the VM serves on.
@@ -30,6 +31,12 @@ type Request struct {
 	// Status asks how the VM's start goes: a FrameStdout of InitStatus,
 	// then FrameExit. Commands run only once it is Ready.
 	Status bool `json:"status,omitempty"`
+	// Clock is the Mac's time, in Unix nanoseconds, for the VM's clock to
+	// be set to when the two are more than ClockSlack apart: a VM's clock
+	// stands still while the Mac sleeps. The answer is a FrameStdout of
+	// how far ahead of it the VM's clock was, in nanoseconds (behind is
+	// negative), then FrameExit.
+	Clock int64 `json:"clock,omitempty"`
 
 	Argv    []string `json:"argv,omitempty"`
 	Env     []string `json:"env,omitempty"`
@@ -42,6 +49,10 @@ type Request struct {
 	Rows  uint16 `json:"rows,omitempty"`
 	Cols  uint16 `json:"cols,omitempty"`
 }
+
+// ClockSlack is how far apart a VM's clock and the Mac's may be before
+// the VM's is set.
+const ClockSlack = time.Second
 
 // Frame types.
 const (

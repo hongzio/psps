@@ -101,6 +101,9 @@ type Containers interface {
 	// PruneImages removes the images neither psps builds now nor keep
 	// names, and says which (isolation/prune.go).
 	PruneImages(keep []string) ([]string, error)
+	// SyncClock sets a running krun isolation's clock to the Mac's, and
+	// says how far ahead of it it was (isolation/clock.go).
+	SyncClock(ctx context.Context, container string) (time.Duration, error)
 }
 
 // specOf is iso's VM as Create makes it, with the Mac's folders mounts.

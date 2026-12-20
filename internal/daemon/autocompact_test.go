@@ -91,6 +91,36 @@ func TestAutocompactCompactsAQuietAgentOnce(t *testing.T) {
 	})
 }
 
+// A message stamped by a VM whose clock is behind the Mac's (it stood still
+// while the Mac slept) is as old as when the daemon took it in, not as its
+// stamp says: the agent is not compacted on the spot.
+func TestAutocompactGoesByWhenAMessageCameNotItsStamp(t *testing.T) {
+	e := newTestEnv(t)
+	m, stop := e.daemon()
+	defer stop()
+	a, _ := m.CreateAgent(context.Background(), api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Prompt: "hi"})
+	e.waitFor("the first turn", func() bool { return e.hasAssistant(a.ID, "echo: hi") })
+	e.waitFor("idle", func() bool { return status(m, a.ID) == event.StatusIdle })
+	m.mu.Lock()
+	r := m.runtimes[a.ID]
+	m.mu.Unlock()
+	r.mu.Lock()
+	stamp := time.Now().Add(-21 * time.Hour)
+	r.agent.LastMessageAt = &stamp
+	r.mu.Unlock()
+	if _, err := m.SetAutocompact(api.Autocompact{On: true, Minutes: 55}); err != nil {
+		t.Fatal(err)
+	}
+
+	m.autocompactTick(time.Now().Add(time.Minute))
+	time.Sleep(100 * time.Millisecond)
+	if got := users(e, a.ID); !slices.Equal(got, []string{"hi"}) {
+		t.Fatalf("turns %q", got)
+	}
+	m.autocompactTick(time.Now().Add(56 * time.Minute))
+	e.waitFor("/compact", func() bool { return slices.Equal(users(e, a.ID), []string{"hi", "/compact"}) })
+}
+
 // An agent in an open watch, watched or watching, is not compacted: a
 // watch with no message waits for its target's next turn, which /compact
 // would be. Once the watch is done, both are.

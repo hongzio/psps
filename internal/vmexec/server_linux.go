@@ -115,6 +115,15 @@ func (s *Server) handle(c net.Conn) {
 		fw.Frame(FrameStdout, b)
 		fw.Frame(FrameExit, EncodeExit(0))
 		return
+	case req.Clock != 0:
+		off, err := setClock(req.Clock)
+		if err != nil {
+			fw.Frame(FrameError, []byte(err.Error()))
+			return
+		}
+		fw.Frame(FrameStdout, []byte(strconv.FormatInt(int64(off), 10)))
+		fw.Frame(FrameExit, EncodeExit(0))
+		return
 	case len(req.Argv) == 0:
 		fw.Frame(FrameError, []byte("no command"))
 		return
@@ -129,6 +138,21 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 	fw.Frame(FrameExit, EncodeExit(code))
+}
+
+// setClock sets the VM's clock to mac, the Mac's time in Unix
+// nanoseconds, if it is more than ClockSlack off, and says how far ahead
+// of it it was.
+func setClock(mac int64) (time.Duration, error) {
+	off := time.Duration(time.Now().UnixNano() - mac)
+	if off.Abs() <= ClockSlack {
+		return off, nil
+	}
+	ts := unix.NsecToTimespec(mac)
+	if err := unix.ClockSettime(unix.CLOCK_REALTIME, &ts); err != nil {
+		return off, fmt.Errorf("setting the clock: %w", err)
+	}
+	return off, nil
 }
 
 func (s *Server) status() InitStatus {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"time"
 )
 
@@ -138,6 +139,48 @@ func Status(socket string, timeout time.Duration) (InitStatus, error) {
 		case FrameError:
 			// An older shim takes the request for a command with none.
 			return st, ErrNoStatus
+		}
+	}
+}
+
+// ErrNoClock is a VM whose shim cannot set its clock: it is from before
+// Request.Clock.
+var ErrNoClock = errors.New("vmexec: this VM cannot set its clock")
+
+// SetClock sets the clock of the VM behind socket to the Mac's, if they are
+// more than ClockSlack apart, within timeout, and says how far ahead of the
+// Mac's it was.
+func SetClock(socket string, timeout time.Duration) (time.Duration, error) {
+	c, err := Dial(socket, timeout)
+	if err != nil {
+		return 0, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(timeout))
+	if err := WriteRequest(c, Request{Clock: time.Now().UnixNano()}); err != nil {
+		return 0, err
+	}
+	var out []byte
+	for {
+		t, p, err := ReadFrame(c)
+		if err != nil {
+			return 0, fmt.Errorf("the VM did not answer: %w", err)
+		}
+		switch t {
+		case FrameStdout:
+			out = append(out, p...)
+		case FrameExit:
+			n, err := strconv.ParseInt(string(out), 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("vmexec: clock: %q", out)
+			}
+			return time.Duration(n), nil
+		case FrameError:
+			// An older shim takes the request for a command with none.
+			if string(p) == "no command" {
+				return 0, ErrNoClock
+			}
+			return 0, ErrNoStart{string(p)}
 		}
 	}
 }

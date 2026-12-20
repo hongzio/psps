@@ -188,6 +188,9 @@ type fakeContainers struct {
 	offline bool
 	// probed is what each fence measurement tried, in order.
 	probed [][]string
+	// clockOff and clockErr are what SyncClock says.
+	clockOff time.Duration
+	clockErr error
 	// unsent makes link-local targets fail inside the isolation, as they do
 	// while its own address is still tentative after boot.
 	unsent bool
@@ -397,6 +400,12 @@ func (f *fakeContainers) PruneImages(keep []string) ([]string, error) {
 	defer f.mu.Unlock()
 	f.prunes = append(f.prunes, keep)
 	return nil, nil
+}
+
+func (f *fakeContainers) SyncClock(context.Context, string) (time.Duration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.clockOff, f.clockErr
 }
 
 // lastPrune is what the last PruneImages kept, sorted.
