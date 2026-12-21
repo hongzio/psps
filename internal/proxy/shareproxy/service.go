@@ -67,12 +67,20 @@ type Env struct {
 // Service is share. Home, Protected and Volumes are what a folder is
 // checked against; empty, they are the user's home folder, psps's own
 // directories and /Volumes. Volume says which disk a folder is on; nil
-// asks the Mac.
+// asks the Mac. Checks, if set, are the reads of a disk under way, which
+// the operator sees and can skip (readDisk); the daemon's own.
 type Service struct {
 	Home      string
 	Protected []string
 	Volumes   string
 	Volume    func(dir string) (Volume, error)
+	Checks    *Checks
+}
+
+// WithChecks is s reading disks through c.
+func (s Service) WithChecks(c *Checks) Service {
+	s.Checks = c
+	return s
 }
 
 // Volume is the disk a folder is on: where it is mounted, its filesystem,
@@ -323,17 +331,21 @@ func (s Service) inHome(r, home string) error {
 // Time Machine disk, or one that cannot be told from another disk of the
 // same name.
 func (s Service) onVolume(r, vols string) (Volume, error) {
-	v, err := s.volume(r)
+	d, err := s.readDisk(r, vols)
 	if err != nil {
-		return Volume{}, proxy.Deny("%s: which disk it is on cannot be told: %v", r, err)
+		return Volume{}, err
+	}
+	v := d.vol
+	if d.err != nil {
+		return Volume{}, proxy.Deny("%s: which disk it is on cannot be told: %v", r, d.err)
 	}
 	if !insideFold(v.Mount, vols) || strings.EqualFold(v.Mount, vols) {
 		return Volume{}, proxy.Deny("%s is a folder of this Mac's own disk (%s), not of a disk mounted under %s; from this Mac's disk only a folder in your home folder is shared", r, v.Mount, vols)
 	}
-	if name := strings.Split(strings.TrimPrefix(v.Mount[len(vols):], "/"), "/")[0]; strings.HasPrefix(name, ".") || v.Hidden {
+	if hiddenVolume(v, vols) {
 		return Volume{}, proxy.Deny("%s is on %s, a volume macOS hides (its Recovery volume, Time Machine's backups), and is never shared", r, v.Mount)
 	}
-	if v.TimeMachine || backupDisk(v.Mount) {
+	if v.TimeMachine || d.backup {
 		return Volume{}, proxy.Deny("%s is on %s, a Time Machine backup disk: it holds copies of your home folder, keys and credentials included, and is never shared", r, v.Mount)
 	}
 	if v.UUID == "" {
@@ -345,6 +357,44 @@ func (s Service) onVolume(r, vols string) (Volume, error) {
 			"and would see nothing there; share a folder of an APFS or Mac OS Extended disk", r, v.Mount, v.FS, v.FS)
 	}
 	return v, nil
+}
+
+// hiddenVolume is whether v, a disk under vols, is one macOS hides.
+func hiddenVolume(v Volume, vols string) bool {
+	name := strings.Split(strings.TrimPrefix(v.Mount[len(vols):], "/"), "/")[0]
+	return strings.HasPrefix(name, ".") || v.Hidden
+}
+
+// disk is what reading the disk a folder is on tells: which disk it is (or
+// why that cannot be told), and whether it holds Time Machine's backups.
+type disk struct {
+	vol    Volume
+	err    error
+	backup bool
+}
+
+// readDisk reads the disk r is on. Of a disk under vols that could be
+// shared, it reads the top, which is what macOS may hold until someone
+// answers on the Mac whether psps may (a removable volume's files), and a
+// disk that stopped answering holds for good. With Checks, that read is one
+// check per folder however many ask, waited on with no time limit until it
+// ends or the operator skips it; without, each reads on its own.
+func (s Service) readDisk(r, vols string) (disk, error) {
+	read := func() disk {
+		v, err := s.volume(r)
+		if err != nil {
+			return disk{err: err}
+		}
+		d := disk{vol: v}
+		if insideFold(v.Mount, vols) && !strings.EqualFold(v.Mount, vols) && !hiddenVolume(v, vols) && !v.TimeMachine {
+			d.backup = backupDisk(v.Mount)
+		}
+		return d
+	}
+	if s.Checks == nil {
+		return read(), nil
+	}
+	return s.Checks.run(r, read)
 }
 
 // tmFolder is a folder Time Machine keeps at the top of an APFS backup

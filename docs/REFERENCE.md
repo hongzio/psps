@@ -1890,6 +1890,26 @@ folder that has gone starts without it. Inside, the `psps-share` skill says
 which folder of the Mac's each one is, and how to treat it; Claude gets each
 one as `--add-dir`, and Codex's auto sandbox may write to the writable ones.
 
+Which disk a folder under `/Volumes` is on is read whenever its isolation
+starts or has its files brought up to date, and that read can wait: macOS
+holds a read of a removable volume until it is answered on the Mac whether
+psps may (each ad-hoc-signed build of psps is asked again; see Build), and a
+disk that stopped answering holds it for good. What needs the folder waits
+with it, with no time limit, since the answer is yours: the isolation
+starting, its agents' next process. A read that has waited 2 seconds is
+shown — a dialog in the web, `psps share checks`, a line in the daemon's
+log — until it ends. Answer macOS's question on the Mac and what waits goes
+on; or skip the read (the dialog's Skip, `psps share skip [ID]`), and it
+goes on without the folder (its skill says why) until the read ends. Then
+the isolations that share the folder have their files written again; one
+whose VM started meanwhile without the folder gets it the next time its VM
+is started anew (the daemon's log says so).
+
+```sh
+psps share checks        # ID, folder, how long it waited, its shares and their isolations
+psps share skip          # the one read that waits; with several, name it: psps share skip 3
+```
+
 ## Skills
 
 A skill of your own — a folder with `SKILL.md` at its top, and whatever

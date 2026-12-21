@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hongzio/psps/internal/isolation"
 )
@@ -219,5 +221,104 @@ func TestTheFoldersAFormOffers(t *testing.T) {
 	}
 	if _, err := s.OfferFolders("read_write", home); err == nil {
 		t.Error("offered folders for a field that is not one")
+	}
+}
+
+// The hole this pins: reading a disk that waits on the Mac (macOS asking
+// whether psps may read a removable volume) held its isolation for as long
+// as nobody answered, with nothing saying so. It is one check however many
+// ask, shown once it has waited PendingAfter; what asks waits until it ends
+// or is skipped, and after a skip gets at once that it was.
+func TestADiskCheckThatWaitsIsShownAndCanBeSkipped(t *testing.T) {
+	defer func(d time.Duration) { PendingAfter = d }(PendingAfter)
+	PendingAfter = 20 * time.Millisecond
+	s, vols := fakeVolumes(t, map[string]string{"T7": "UUID-T7"})
+	data := filepath.Join(vols, "T7/data")
+	answer := make(chan struct{})
+	var reads atomic.Int32
+	fake := s.Volume
+	s.Volume = func(dir string) (Volume, error) {
+		reads.Add(1)
+		<-answer
+		return fake(dir)
+	}
+	waiting, ended := make(chan Check, 4), make(chan Check, 4)
+	s.Checks = &Checks{Waiting: func(c Check) { waiting <- c }, Ended: func(c Check) { ended <- c }}
+	v := view(map[string]Env{"data": {Path: data, VolumeUUID: "UUID-T7"}}, "data")
+	v.Runtime = isolation.RuntimeKrun
+
+	type got struct {
+		mounts  []isolation.Mount
+		missing []string
+	}
+	ask := func() chan got {
+		out := make(chan got, 1)
+		go func() { m, g := s.Mounts(v); out <- got{m, g} }()
+		return out
+	}
+	first, second := ask(), ask()
+	c := <-waiting
+	if c.Dir != data || c.Skipped {
+		t.Fatalf("waiting: %+v", c)
+	}
+	if l := s.Checks.List(); len(l) != 1 || l[0].ID != c.ID {
+		t.Fatalf("list: %+v", l)
+	}
+	select {
+	case g := <-first:
+		t.Fatalf("went on before an answer or a skip: %+v", g)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if _, err := s.Checks.Skip(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []chan got{first, second, ask()} {
+		g := <-ch
+		if len(g.mounts) != 0 || len(g.missing) != 1 || !strings.Contains(g.missing[0], "skipped") {
+			t.Fatalf("after the skip: %+v", g)
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("%d reads of one disk", n)
+	}
+	if l := s.Checks.List(); len(l) != 1 || !l[0].Skipped {
+		t.Fatalf("list after the skip: %+v", l)
+	}
+
+	// Answered on the Mac: the check ends and says so, and the folder is
+	// shared again.
+	close(answer)
+	if e := <-ended; e.ID != c.ID || !e.Skipped {
+		t.Fatalf("ended: %+v", e)
+	}
+	if l := s.Checks.List(); len(l) != 0 {
+		t.Fatalf("list once ended: %+v", l)
+	}
+	if g := <-ask(); len(g.mounts) != 1 || len(g.missing) != 0 {
+		t.Fatalf("once ended: %+v", g)
+	}
+	if _, err := s.Checks.Skip(c.ID); err == nil {
+		t.Fatal("skipped a check that had ended")
+	}
+}
+
+// A check that ends before PendingAfter is never shown nor told of.
+func TestADiskCheckThatAnswersAtOnceIsNotShown(t *testing.T) {
+	s, vols := fakeVolumes(t, map[string]string{"T7": "UUID-T7"})
+	told := make(chan Check, 2)
+	s.Checks = &Checks{Waiting: func(c Check) { told <- c }, Ended: func(c Check) { told <- c }}
+	v := view(map[string]Env{"data": {Path: filepath.Join(vols, "T7/data"), VolumeUUID: "UUID-T7"}}, "data")
+	v.Runtime = isolation.RuntimeKrun
+	if mounts, missing := s.Mounts(v); len(mounts) != 1 || len(missing) != 0 {
+		t.Fatalf("%+v %v", mounts, missing)
+	}
+	if l := s.Checks.List(); len(l) != 0 {
+		t.Fatalf("list: %+v", l)
+	}
+	select {
+	case c := <-told:
+		t.Fatalf("told of %+v", c)
+	case <-time.After(50 * time.Millisecond):
 	}
 }

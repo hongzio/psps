@@ -647,6 +647,14 @@ func (m *Manager) Handler() http.Handler {
 		q := r.URL.Query()
 		reply(w, nil, m.DenyRoute(api.Route{From: q.Get("from"), To: q.Get("to")}))
 	})
+	mux.HandleFunc("GET /v1/volume-checks", func(w http.ResponseWriter, r *http.Request) {
+		v, err := m.VolumeChecks()
+		reply(w, v, err)
+	})
+	mux.HandleFunc("POST /v1/volume-checks/{id}/skip", func(w http.ResponseWriter, r *http.Request) {
+		v, err := m.SkipVolumeCheck(r.PathValue("id"))
+		reply(w, v, err)
+	})
 	mux.HandleFunc("GET /v1/agents/{id}/asks", func(w http.ResponseWriter, r *http.Request) {
 		v, err := m.AgentAsks(r.PathValue("id"))
 		reply(w, v, err)

@@ -30,6 +30,7 @@ import (
 	"github.com/hongzio/psps/internal/isolation"
 	"github.com/hongzio/psps/internal/pf"
 	"github.com/hongzio/psps/internal/proxy"
+	"github.com/hongzio/psps/internal/proxy/shareproxy"
 	"github.com/hongzio/psps/internal/shim"
 	"github.com/hongzio/psps/internal/shimproto"
 	"github.com/hongzio/psps/internal/store"
@@ -145,6 +146,9 @@ type Manager struct {
 	log       *log.Logger
 	hub       *hub
 	changes   *changes
+	// disks are the checks of shared folders' disks under way, which can
+	// wait on the operator (diskchecks.go).
+	disks *shareproxy.Checks
 	// workRoot is where agent workspaces go inside an isolation, home the
 	// agent user's home there.
 	workRoot, home string
@@ -283,6 +287,7 @@ func NewManager(ctx context.Context, st *store.Store, cli Containers, fence Fenc
 		jobWake: make(chan struct{}, 1), jobWaiters: map[string]chan struct{}{}, jobHooks: map[string]func(store.Job){}}
 	m.gate = newGatedCLI(ctx, cli)
 	m.cli = hostCLI{Containers: m.gate, m: m}
+	m.disks = &shareproxy.Checks{Waiting: m.diskCheckWaiting, Ended: m.diskCheckEnded}
 	m.loops.Add(1)
 	go func() {
 		defer m.loops.Done()
@@ -513,12 +518,16 @@ func (m *Manager) ensureIsolation(ctx context.Context, id string) (*shim.Client,
 	client := &shim.Client{Dial: m.cli.ShimDialer(rec.Container)}
 	// What is done in a container that answers is done under the lock, so
 	// it is given a minute: a VM that stops answering mid-way does not
-	// keep the lock, and with it what would replace or kill the VM.
+	// keep the lock, and with it what would replace or kill the VM. What
+	// its files are to be is told first, outside that minute: it can wait
+	// on the operator (a shared folder's disk), who is given as long as
+	// they take.
 	tend := func(swap bool) {
+		plan := m.planSync(rec)
 		tctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		m.checkFence(tctx, rec)
-		m.syncLocked(tctx, rec)
+		m.syncPlanned(tctx, rec, plan)
 		if swap {
 			m.swapLocked(tctx, rec)
 			m.discardLocked(tctx, rec)

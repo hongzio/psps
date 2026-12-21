@@ -29,6 +29,7 @@ import (
 	"github.com/hongzio/psps/internal/proxy/jobproxy"
 	"github.com/hongzio/psps/internal/proxy/kanbanproxy"
 	"github.com/hongzio/psps/internal/proxy/mailproxy"
+	"github.com/hongzio/psps/internal/proxy/shareproxy"
 	"github.com/hongzio/psps/internal/proxy/teamproxy"
 	"github.com/hongzio/psps/internal/proxy/todoproxy"
 	"github.com/hongzio/psps/internal/shimproto"
@@ -66,6 +67,9 @@ func (m *Manager) SetProxies(reg *proxy.Registry, c *creds.Store) {
 	for i, svc := range svcs {
 		if r, ok := svc.(proxy.GitHubReader); ok {
 			svcs[i] = r.WithGitHubToken(m.gitToken)
+		}
+		if s, ok := svc.(shareproxy.Service); ok {
+			svcs[i] = s.WithChecks(m.disks)
 		}
 		names = append(names, svc.Name())
 	}
@@ -554,15 +558,31 @@ func (m *Manager) serviceWorkspace(iso string) isoWorkspace {
 // syncLocked brings the isolation's managed files up to date. Callers hold
 // the isolation's lock with its container up.
 func (m *Manager) syncLocked(ctx context.Context, iso store.Isolation) {
+	m.syncPlanned(ctx, iso, m.planSync(iso))
+}
+
+// planSync is the isolation's managed files as they are to be, or nil for
+// none to write. It can wait on the operator, with no time limit: a shared
+// folder's disk macOS asks on the Mac about (diskchecks.go).
+func (m *Manager) planSync(iso store.Isolation) *isoWorkspace {
 	if len(m.registry().All()) == 0 {
-		return
+		return nil
 	}
 	if v := m.shimVersion(iso.ID); v != "" && !shimproto.AtLeast(v, shimproto.ProxiesVersion) {
-		return
+		return nil
 	}
 	w, err := m.workspace(iso.ID)
 	if err != nil {
 		m.log.Printf("isolation %s: workspace: %v", iso.Name, err)
+		return nil
+	}
+	return &w
+}
+
+// syncPlanned writes what planSync planned to the isolation. Callers hold
+// the isolation's lock with its container up.
+func (m *Manager) syncPlanned(ctx context.Context, iso store.Isolation, w *isoWorkspace) {
+	if w == nil {
 		return
 	}
 	req := w.req

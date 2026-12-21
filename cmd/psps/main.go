@@ -65,6 +65,7 @@ const usage = `psps — run coding agents in isolated containers
   psps env secret SERVICE NAME [--clear]   prompts; or one line per field on stdin
   psps env choices SERVICE NAME FIELD   what a field can list, looked up with the env's credential (git: repos)
   psps env check SERVICE NAME   exercise it from the host, now (a custom service: its check action)
+  psps share checks | skip [ID]   reads of shared folders' disks that wait (macOS asking on the Mac): what needs the folder waits with them
 
   psps svc scan SOURCE          the services a folder or a GitHub repository (owner/repo[/PATH]) has
   psps svc add SOURCE [NAME...] [--all] [--ref R] [--git-env G]   install them: a script of yours, run on the Mac, for agents
@@ -190,6 +191,8 @@ func run(args []string) error {
 		return askCmd(p, args[1:])
 	case "transfer":
 		return transferCmd(p, args[1:])
+	case "share":
+		return shareCmd(p, args[1:])
 	case "kanban":
 		return kanbanCmd(p, args[1:])
 	case "pf":

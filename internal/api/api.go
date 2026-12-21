@@ -1078,6 +1078,22 @@ type Route struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// VolumeCheck is a read of the disk a shared folder is on that has waited
+// two seconds or more: macOS asking on the Mac whether psps may read a
+// removable volume, or a disk that stopped answering. What needs the folder
+// waits with it, isolations starting among them, until it ends or the
+// operator skips it; skipped, they go on without the folder until it ends.
+// Shares are the share envs of the folder, Isolations those they are
+// exposed to, by name.
+type VolumeCheck struct {
+	ID         string    `json:"id"`
+	Path       string    `json:"path"`
+	Since      time.Time `json:"since"`
+	Skipped    bool      `json:"skipped"`
+	Shares     []string  `json:"shares,omitempty"`
+	Isolations []string  `json:"isolations,omitempty"`
+}
+
 // AnswerAsk closes an ask. Outcome is yes or no for a confirm, done or
 // cant for a task, empty for a question (which takes Pick, from 1, or
 // Text, or both), and dismiss for any: closed without an answer.

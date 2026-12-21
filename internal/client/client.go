@@ -457,6 +457,20 @@ func (c *Client) DenyRoute(ctx context.Context, from, to string) error {
 	return c.do(ctx, "DELETE", "/v1/transfer-routes?from="+url.QueryEscape(from)+"&to="+url.QueryEscape(to), nil, nil)
 }
 
+// VolumeChecks are the reads of shared folders' disks that wait, the
+// oldest first.
+func (c *Client) VolumeChecks(ctx context.Context) ([]api.VolumeCheck, error) {
+	var v []api.VolumeCheck
+	return v, c.do(ctx, "GET", "/v1/volume-checks", nil, &v)
+}
+
+// SkipVolumeCheck has what waits on the read id go on without its folder
+// until the read ends.
+func (c *Client) SkipVolumeCheck(ctx context.Context, id string) (api.VolumeCheck, error) {
+	var v api.VolumeCheck
+	return v, c.do(ctx, "POST", "/v1/volume-checks/"+url.PathEscape(id)+"/skip", nil, &v)
+}
+
 // Mail is an agent's mail history, newest first: what it was sent and what
 // it wrote.
 func (c *Client) Mail(ctx context.Context, id string) ([]api.Mail, error) {

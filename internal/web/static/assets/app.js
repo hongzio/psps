@@ -1128,12 +1128,87 @@ async function refreshExposures() {
 // On connecting, and again after a reconnect, every list is read, as one
 // may have changed while the stream was down. A hidden tab closes it and
 // catches up the moment it is shown again.
+// ---- The reads of shared folders' disks that wait: macOS asking on this
+// Mac whether psps may read a removable volume, or a disk that stopped
+// answering. What needs the folder (an isolation starting) waits with one
+// until it is answered there or skipped here. A dialog says so while one
+// waits that is not skipped, and shuts by itself once none does; Hide (or
+// Esc) puts away those waiting then, and the next to wait opens it again.
+
+const VC = { list: [], dialog: null, items: null, hidden: new Set(), tick: 0 }
+
+async function refreshVolumeChecks() {
+  VC.list = (await api('GET', '/v1/volume-checks')) || []
+  renderVolumeChecks()
+}
+
+function renderVolumeChecks() {
+  const waiting = VC.list.filter((c) => !c.skipped)
+  for (const id of VC.hidden) if (!waiting.some((c) => c.id === id)) VC.hidden.delete(id)
+  const shown = waiting.filter((c) => !VC.hidden.has(c.id))
+  if (!shown.length) { VC.dialog?.close(); return }
+  if (!VC.dialog) openVolumeChecks()
+  VC.items.replaceChildren(...shown.map(volumeCheckItem))
+  tickVolumeChecks()
+}
+
+function openVolumeChecks() {
+  VC.items = h('ul', { class: 'vc-list' })
+  const d = h('dialog', { class: 'dialog wide', 'aria-labelledby': 'vc-title', 'aria-describedby': 'vc-body' },
+    h('form', { method: 'dialog' },
+      h('h3', { id: 'vc-title' }, 'Waiting on a shared folder\'s disk'),
+      h('p', { id: 'vc-body' }, 'psps is reading the disk a shared folder is on, and the read has not answered. ' +
+        'If macOS asks on this Mac whether psps may read it, answer there and what waits goes on. ' +
+        'Skip has it go on without the folder until the read ends; psps then brings it up to date.'),
+      VC.items,
+      h('div', { class: 'dialog-actions' }, h('button', { class: 'btn', value: 'cancel' }, 'Hide'))))
+  d.addEventListener('close', () => {
+    for (const c of VC.list) if (!c.skipped) VC.hidden.add(c.id)
+    clearInterval(VC.tick)
+    d.remove()
+    VC.dialog = VC.items = null
+  })
+  VC.dialog = d
+  VC.tick = setInterval(tickVolumeChecks, 1000)
+  document.body.append(d)
+  d.showModal()
+}
+
+function tickVolumeChecks() {
+  for (const el of VC.items?.querySelectorAll('[data-since]') || []) {
+    el.textContent = `waiting ${evClock(Date.now() - new Date(el.dataset.since).getTime())}`
+  }
+}
+
+function volumeCheckItem(c) {
+  const skip = h('button', { type: 'button', class: 'btn small' }, 'Skip')
+  skip.addEventListener('click', async () => {
+    skip.disabled = true
+    try {
+      await api('POST', `/v1/volume-checks/${enc(c.id)}/skip`)
+    } catch (e) {
+      toast(e.message, true)
+    }
+    await guarded(refreshVolumeChecks)
+  })
+  const who = [
+    c.shares?.length ? `shared as ${c.shares.join(', ')}` : null,
+    c.isolations?.length ? `with ${c.isolations.join(', ')}` : null,
+  ].filter(Boolean).join(' ')
+  return h('li', {},
+    h('div', {},
+      h('code', {}, c.path),
+      h('p', {}, who ? who + ' · ' : null, h('span', { 'data-since': c.since }))),
+    skip)
+}
+
 function startPolling() {
   let es = null
   let retry = null
   const all = async () => {
     guarded(refreshBookmarks)
     guarded(refreshKanban)
+    guarded(refreshVolumeChecks)
     await guarded(refreshAgents)
     await guarded(refreshIsolations)
     if (S.view === 'services') await guarded(refreshServices)
@@ -1147,6 +1222,8 @@ function startPolling() {
     services: () => { guarded(refreshKanban); return S.view === 'services' ? guarded(refreshServices) : S.view === 'isolations' ? guarded(refreshIsolations) : null },
     // A card or a comment changed, on any board.
     kanban: () => guarded(refreshKanban),
+    // A shared folder's disk began or stopped keeping what needs it waiting.
+    'volume-checks': () => guarded(refreshVolumeChecks),
     // An installed service, or one of their runs.
     custom: () => S.view === 'services' ? guarded(async () => { await refreshCustom(); if (!editing('services')) renderServices() }) : null,
   }

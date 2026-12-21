@@ -145,8 +145,9 @@ func (m *Manager) changeLooks(all bool) map[string]func() (any, error) {
 			order, err := m.Order()
 			return []any{agents, order}, err
 		},
-		"bookmarks": func() (any, error) { return m.store.Bookmarks() },
-		"kanban":    func() (any, error) { return m.store.LastKanbanEvent() },
+		"bookmarks":     func() (any, error) { return m.store.Bookmarks() },
+		"kanban":        func() (any, error) { return m.store.LastKanbanEvent() },
+		"volume-checks": func() (any, error) { return m.VolumeChecks() },
 		"services": func() (any, error) {
 			envs, err := m.Envs("")
 			if err != nil {

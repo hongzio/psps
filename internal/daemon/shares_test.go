@@ -2,9 +2,13 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -318,5 +322,120 @@ func TestAShareFolderCompletesOnlyWhatIsShared(t *testing.T) {
 	}
 	if _, err := m.ServiceDirs("nope", "path", home+"/"); !badRequestErr(err) {
 		t.Fatalf("no such service: %v", err)
+	}
+}
+
+// A shared folder's disk that does not answer (macOS asking on the Mac
+// whether psps may read it) holds its isolation starting, with no time
+// limit, until it is skipped: it is listed meanwhile, with its shares and
+// their isolations. Skipped, the isolation goes on without the folder, and
+// once the disk answers its files are written again.
+func TestAnIsolationWaitsOnASharedFolderDiskUntilItIsSkipped(t *testing.T) {
+	defer func(d time.Duration) { shareproxy.PendingAfter = d }(shareproxy.PendingAfter)
+	shareproxy.PendingAfter = 20 * time.Millisecond
+	e := newTestEnv(t)
+	m, stop := e.daemon()
+	t.Cleanup(stop)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	vols, _ := filepath.EvalSymlinks(t.TempDir())
+	notes := filepath.Join(vols, "Vega", "notes")
+	os.MkdirAll(notes, 0o755)
+	var mu sync.Mutex
+	var answer chan struct{}
+	vol := func(string) (shareproxy.Volume, error) {
+		mu.Lock()
+		a := answer
+		mu.Unlock()
+		if a != nil {
+			<-a
+		}
+		return shareproxy.Volume{Mount: filepath.Join(vols, "Vega"), FS: "apfs", UUID: "UUID-VEGA", FileIDs: true}, nil
+	}
+	m.SetProxies(proxy.NewRegistry(shareproxy.Service{Home: home, Protected: []string{}, Volumes: vols, Volume: vol}),
+		creds.TestStore(filepath.Join(t.TempDir(), "credentials")))
+	ctx := context.Background()
+	if _, err := m.PutEnv(ctx, "share", "vega", proxy.Patch{Set: map[string]any{"path": notes}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Expose(ctx, "dev", "share", api.Expose{Envs: []string{"vega"}}); err != nil {
+		t.Fatal(err)
+	}
+	skill := func() string {
+		req, _ := e.fc.lastSync()
+		for _, f := range req.Files {
+			if strings.HasSuffix(f.Path, "psps-share/SKILL.md") {
+				return f.Content
+			}
+		}
+		return ""
+	}
+	if s := skill(); s == "" || strings.Contains(s, "skipped") {
+		t.Fatalf("skill before:\n%s", s)
+	}
+
+	mu.Lock()
+	answer = make(chan struct{})
+	a := answer
+	mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.ensureIsolation(ctx, testIsoID)
+		done <- err
+	}()
+	var c api.VolumeCheck
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if l, _ := m.VolumeChecks(); len(l) == 1 {
+			c = l[0]
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the read that waits is not listed")
+		}
+	}
+	if c.Path != notes || c.Skipped || !slices.Equal(c.Shares, []string{"vega"}) || !slices.Equal(c.Isolations, []string{"dev"}) {
+		t.Fatalf("listed: %+v", c)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the isolation went on before an answer or a skip: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if _, err := m.SkipVolumeCheck(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the isolation still waits after the skip")
+	}
+	if s := skill(); !strings.Contains(s, "skipped") {
+		t.Fatalf("skill after the skip:\n%s", s)
+	}
+	if l, _ := m.VolumeChecks(); len(l) != 1 || !l[0].Skipped {
+		t.Fatalf("listed after the skip: %+v", l)
+	}
+
+	// Answered on the Mac: the read ends, and the isolation's files are
+	// written again from a read of its own.
+	mu.Lock()
+	answer = nil
+	mu.Unlock()
+	close(a)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		l, _ := m.VolumeChecks()
+		if len(l) == 0 && !strings.Contains(skill(), "skipped") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("once answered: listed %+v, skill:\n%s", l, skill())
+		}
+	}
+	var he httpError
+	if _, err := m.SkipVolumeCheck(c.ID); !errors.As(err, &he) || he.code != http.StatusNotFound {
+		t.Fatalf("skipping a read that ended: %v", err)
 	}
 }
