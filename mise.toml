@@ -18,12 +18,17 @@ description = "Build psps's libkrun (third_party/libkrun) into libexec/, from th
 tools = { rust = "1.100.1", zig = "0.17.1" }
 run = "sh scripts/libkrun.sh"
 
+# Signed ad hoc unless PSPS_CODESIGN_IDENTITY names a code signing identity
+# of your own (sh scripts/dev-cert.sh makes one; set it in mise.local.toml).
+# macOS keeps what psps was allowed (a disk under /Volumes, say) for an ad hoc
+# build's hash only, so every build is asked again; for your identity and the
+# fixed identifier, it is kept from build to build.
 [tasks.build]
 description = "Build bin/psps with the linux shim embedded, signed to run krun VMs, and its libkrun"
 depends = ["shim", "libkrun"]
 run = [
   "go build -trimpath -o bin/psps ./cmd/psps",
-  "codesign -f -s - --entitlements packaging/psps.entitlements bin/psps",
+  "codesign -f -s \"${PSPS_CODESIGN_IDENTITY:--}\" -i dev.psps --entitlements packaging/psps.entitlements bin/psps",
 ]
 
 [tasks.test]

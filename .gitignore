@@ -3,3 +3,4 @@
 /internal/isolation/assets/psps-shim
 /.dev/
 .docs
+/mise.local.toml

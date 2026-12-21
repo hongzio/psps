@@ -49,6 +49,20 @@ mise run test
 
 A build of your own says it is version `dev`; the formula stamps the release's.
 
+It is signed ad hoc, and macOS keeps what it allowed such a build (a
+shared disk under `/Volumes`, say) for that build alone: the next build
+is asked again, and the daemon waits on the question. To keep it from
+build to build, sign your builds with an identity of your own:
+
+```sh
+sh scripts/dev-cert.sh   # a self-signed certificate in your login keychain
+```
+
+and put what it prints (`PSPS_CODESIGN_IDENTITY`) in `mise.local.toml`,
+which git ignores. The first build signed with it asks whether codesign
+may use its key (Always Allow), and macOS asks once more what it allowed
+psps. The identity signs your builds only; releases are signed ad hoc.
+
 ### Claude Code and Codex in the image
 
 The isolations' image pins both CLIs ([internal/isolation/image.go](../internal/isolation/image.go)):
