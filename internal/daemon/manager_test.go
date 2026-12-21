@@ -3185,3 +3185,22 @@ func TestAnIsolationsDisksAreRemountedWithDiscardOnceEachStart(t *testing.T) {
 
 // errOf is a call's error, what else it returns dropped.
 func errOf[T any](_ T, err error) error { return err }
+
+// The daemon's loops end with it, and Wait waits for each: counted ahead
+// as five, a sixth added later made every daemon panic as it shut down.
+func TestTheDaemonsLoopsEndWithIt(t *testing.T) {
+	e := newTestEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	m := NewManager(ctx, e.st, e.fc, e.fence, log.New(&e.logs, "", 0))
+	m.RunLoops()
+	cancel()
+	done := make(chan struct{})
+	go func() { m.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the daemon's loops did not end with it")
+	}
+	// A loop Wait did not count would end after it, and panic then.
+	time.Sleep(100 * time.Millisecond)
+}

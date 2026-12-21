@@ -91,31 +91,7 @@ func Run(ctx context.Context, p paths.Paths, logger *log.Logger) error {
 		}
 		m.sweepSides()
 	}()
-	m.loops.Add(5)
-	go func() {
-		defer m.loops.Done()
-		m.RunCrons()
-	}()
-	go func() {
-		defer m.loops.Done()
-		m.RunCustom()
-	}()
-	go func() {
-		defer m.loops.Done()
-		m.RunJobs()
-	}()
-	go func() {
-		defer m.loops.Done()
-		m.RunTeams()
-	}()
-	go func() {
-		defer m.loops.Done()
-		m.RunAutocompact()
-	}()
-	go func() {
-		defer m.loops.Done()
-		m.RunClocks()
-	}()
+	m.RunLoops()
 
 	srv := &http.Server{Handler: m.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	webSrv, err := startWeb(p, m, logger)

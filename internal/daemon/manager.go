@@ -378,6 +378,27 @@ func (m *Manager) ensureRuntime(a store.Agent) (*runtime, error) {
 // ended.
 func (m *Manager) Wait() { m.loops.Wait() }
 
+// RunLoops starts the daemon's own loops: crons, custom services' runs,
+// jobs, teams, autocompact and the VMs' clocks. Each ends with the
+// manager's context, and Wait waits for it.
+func (m *Manager) RunLoops() {
+	for _, loop := range []func(){m.RunCrons, m.RunCustom, m.RunJobs, m.RunTeams, m.RunAutocompact, m.RunClocks} {
+		m.goLoop(loop)
+	}
+}
+
+// goLoop runs f on a goroutine of its own that Wait waits for. It is
+// counted as it starts: counted ahead for several (Add(5)), one added later
+// went uncounted, and every daemon panicked as it shut down ("negative
+// WaitGroup counter"), its Wait returning before that loop had ended.
+func (m *Manager) goLoop(f func()) {
+	m.loops.Add(1)
+	go func() {
+		defer m.loops.Done()
+		f()
+	}()
+}
+
 // runtime is the live agent idOrPrefix names: by its own ID, its key, or
 // the only key starting with it.
 func (m *Manager) runtime(idOrPrefix string) (*runtime, error) {
