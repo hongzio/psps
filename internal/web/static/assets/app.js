@@ -2777,10 +2777,11 @@ function agentView() {
 
 // reloadBlock is why a's process cannot be reloaded now, or '': only one
 // with no turn under way (idle, or left in error or interrupted) and nothing
-// in the background, which would end with it.
+// in the background, which would end with it. What is queued for one with no
+// process (its last could not start) goes to the new one.
 function reloadBlock(a) {
   const st = a.state || {}
-  if (['working', 'blocked', 'starting'].includes(st.status) || st.busy || st.queued) return 'Reload: not while it is not idle'
+  if (['working', 'blocked', 'starting'].includes(st.status) || st.busy || (st.queued && st.alive)) return 'Reload: not while it is not idle'
   const tasks = liveTasks(a)
   if (st.background || tasks.length) return `Reload: not while ${tasks.length ? tasksSummary(tasks) : plural(st.background, 'task') + ' running'} in the background, which would end with its process`
   return ''

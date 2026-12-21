@@ -527,7 +527,9 @@ one to ask, so it does not.
   Only an agent with no turn under way and nothing in the background can
   be reloaded, since those tasks would end with the process. One left in
   error, such as a process the isolation's OOM killer ended, can be: it
-  gets a new process. The icon is disabled otherwise,
+  gets a new process. So can one whose process could not start (its
+  working directory gone, say) with a message waiting: once the cause is
+  fixed, the new process takes the message. The icon is disabled otherwise,
   and its tooltip says why.
 - An isolation is an ID to psps (`7f3a9c1b`); its name is what people call
   it. Everything that belongs to it names it by ID: its agents, exposures,

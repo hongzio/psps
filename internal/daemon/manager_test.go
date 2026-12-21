@@ -1268,6 +1268,43 @@ func TestAReloadRevivesAnAgentWhoseProcessWasKilled(t *testing.T) {
 	e.waitFor("the conversation goes on", func() bool { return e.hasAssistant(a.ID, "echo: two") })
 }
 
+// The hole this pins: an agent whose process could not start held the
+// message that asked for it, so a reload was refused ("not idle") though no
+// turn was under way, and nothing started it again.
+func TestAReloadStartsAnAgentWhoseStartFailedWithAMessageWaiting(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	m, stop := e.daemon()
+	defer stop()
+	a, err := m.CreateAgent(ctx, api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Prompt: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("first answer", func() bool { return e.hasAssistant(a.ID, "echo: one") && status(m, a.ID) == event.StatusIdle })
+	if err := syscall.Kill(agentPID(t, m, a.ID), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("process gone", func() bool { ag, _ := m.Agent(a.ID); return !ag.State.Alive })
+	if err := os.RemoveAll(a.Workdir); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(a.ID, "two"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the failed start, two waiting", func() bool {
+		ag, _ := m.Agent(a.ID)
+		return ag.Problem != "" && ag.State.Queued > 0 && status(m, a.ID) == event.StatusError
+	})
+
+	if err := os.MkdirAll(a.Workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reload(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("two, taken by the new process", func() bool { return e.hasAssistant(a.ID, "echo: two") })
+}
+
 // A message sent while the idle process is being replaced goes to the next
 // one, not into the process on its way out, where it would be cut off.
 func TestAMessageSentAsTheProcessIsReplacedGoesToTheNextOne(t *testing.T) {

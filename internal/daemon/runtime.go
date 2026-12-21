@@ -842,7 +842,9 @@ func (r *runtime) interrupt() error {
 // starts at once, with no message to send. The process must be idle with
 // nothing in the background, since those tasks would end with it. An agent
 // with no process gets one, as does one left in error or interrupted: no
-// turn is under way in either.
+// turn is under way in either. What is queued for one with no process waits
+// on no turn but on a process, as when its last could not start: the new one
+// takes it.
 func (r *runtime) reload() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -850,10 +852,11 @@ func (r *runtime) reload() error {
 		return httpError{http.StatusConflict, errors.New("the agent is not connected")}
 	}
 	st := r.drv.State()
+	queued := st.Queued > 0 || len(r.outbox) > 0
 	switch {
 	case r.starting || r.stopping:
 		return httpError{http.StatusConflict, errors.New("its process is being replaced already")}
-	case st.Busy || st.Status == event.StatusWorking || st.Status == event.StatusBlocked || st.Status == event.StatusStarting || st.Queued > 0 || len(r.outbox) > 0:
+	case st.Busy || st.Status == event.StatusWorking || st.Status == event.StatusBlocked || st.Status == event.StatusStarting || (st.Alive && queued):
 		return httpError{http.StatusConflict, errors.New("it is not idle; reload it once its turn ends")}
 	case st.Background > 0:
 		return httpError{http.StatusConflict, fmt.Errorf("it runs %d task(s) in the background, which would end with its process", st.Background)}
