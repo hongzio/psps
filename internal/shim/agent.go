@@ -220,6 +220,11 @@ func (a *agent) start(spec shimproto.Spec, baseEnv []string, cred *syscall.Crede
 	if a.running {
 		return errRunning
 	}
+	if err := workdirOK(spec.Dir); err != nil {
+		a.appendLocked(shimproto.Record{Dir: shimproto.DirSys, Sys: &shimproto.Sys{
+			Kind: shimproto.SysExited, Argv: spec.Argv, ExitCode: -1, Error: err.Error()}})
+		return err
+	}
 
 	// Our own pipes rather than cmd.StdoutPipe: with *os.File the child gets
 	// the descriptors directly, so cmd.Wait reports the exit as soon as the
@@ -292,6 +297,27 @@ func (a *agent) start(spec shimproto.Spec, baseEnv []string, cred *syscall.Crede
 		a.stdinMu.Unlock()
 		close(done)
 	}(a.done)
+	return nil
+}
+
+// workdirOK is why dir cannot be a process's working directory, if it
+// cannot: exec.Cmd checks for one that is not there only with no
+// SysProcAttr, and with ours its chdir failing reads as the command not
+// found (fork/exec <argv0>: no such file or directory). "" is the shim's
+// own, which is there.
+func workdirOK(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	fi, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("its working directory %s is gone", dir)
+	case err != nil:
+		return fmt.Errorf("its working directory: %w", err)
+	case !fi.IsDir():
+		return fmt.Errorf("its working directory %s is not a directory", dir)
+	}
 	return nil
 }
 

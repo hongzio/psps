@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,6 +119,40 @@ func TestStartAttachWriteAndExit(t *testing.T) {
 	if exited.Sys.ExitCode != 3 {
 		t.Fatalf("exit code = %d, want 3", exited.Sys.ExitCode)
 	}
+}
+
+// The hole this pins: a working directory that is gone failed the exec as
+// the command not found ("fork/exec /usr/local/bin/claude: no such file or
+// directory"), since with a SysProcAttr exec.Cmd does not check it first.
+func TestAStartInAWorkingDirectoryThatIsGoneSaysSo(t *testing.T) {
+	h := newHarness(t, "")
+	ctx := context.Background()
+	att := h.attach("a1", 0)
+
+	gone := filepath.Join(h.root, "work", "a1")
+	_, err := h.client.Start(ctx, "a1", shimproto.Spec{Argv: echoAgent, Dir: gone})
+	if err == nil || !strings.Contains(err.Error(), "its working directory "+gone+" is gone") {
+		t.Fatalf("start: %v", err)
+	}
+	exited := next(t, att, isSys(shimproto.SysExited))
+	if exited.Sys.ExitCode != -1 || exited.Sys.Error != "its working directory "+gone+" is gone" {
+		t.Fatalf("logged exit %d: %q", exited.Sys.ExitCode, exited.Sys.Error)
+	}
+
+	file := filepath.Join(h.root, "file")
+	os.WriteFile(file, nil, 0o600)
+	if _, err := h.client.Start(ctx, "a1", shimproto.Spec{Argv: echoAgent, Dir: file}); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+		t.Fatalf("start in a file: %v", err)
+	}
+
+	// Back, it starts there.
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.client.Start(ctx, "a1", shimproto.Spec{Argv: echoAgent, Dir: gone}); err != nil {
+		t.Fatal(err)
+	}
+	next(t, att, isSys(shimproto.SysStarted))
 }
 
 func TestAttachReplaysFromAfter(t *testing.T) {

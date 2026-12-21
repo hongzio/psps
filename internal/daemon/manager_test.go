@@ -2809,6 +2809,11 @@ func TestAProcessStartedClearsTheFailedStartBeforeIt(t *testing.T) {
 		v, _ := m.Agent(a.ID)
 		return strings.HasPrefix(v.Problem, "start codex: ")
 	})
+	// Said as what is wrong: the workspace, not the CLI.
+	if v, _ := m.Agent(a.ID); !strings.Contains(v.Problem, "its working directory "+a.Workdir+" is gone") ||
+		!strings.Contains(v.State.Error, "its working directory "+a.Workdir+" is gone") {
+		t.Fatalf("problem %q, error %q", v.Problem, v.State.Error)
+	}
 
 	// Back, the next message starts a process that takes both, on the same
 	// attachment.
