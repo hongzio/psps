@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -53,7 +52,13 @@ type runtime struct {
 	// stopGen counts the processes replaceLocked asked to end, so the KILL
 	// that follows one TERM is never for a later process.
 	stopGen int
-	problem string
+	// attGen counts the attachments made, so a process start asked of one
+	// that has since gone says nothing of the next.
+	attGen int
+	// problems is what keeps the agent from working, by where it comes
+	// from: each source sets and clears its own (setProblemLocked), and
+	// the first there is the one shown (problemLocked).
+	problems [problemSources]string
 	// restartWhenIdle replaces the process at the next idle moment with
 	// nothing in the background (envRestartDue), so a changed isolation
 	// environment, or Claude's changed options, reach it.
@@ -117,6 +122,26 @@ type runtime struct {
 	// message, which is stamped with its VM's clock (autocompact.go).
 	heardAt time.Time
 }
+
+// problemSource is where a problem keeping an agent from working comes from.
+// Each lasts as long as its own cause, so one ending never takes another
+// with it: a process that starts says nothing of the fence, nor a fence
+// that holds of the shim. In the order shown: what comes first keeps what
+// follows from mattering.
+type problemSource int
+
+const (
+	// problemShim: its isolation up, its shim reached and its log attached
+	// (loop). Cleared by the next attachment.
+	problemShim problemSource = iota
+	// problemFence: the network fence its work waits for (kickLocked).
+	problemFence
+	// problemStart: starting its process (kickLocked). Cleared by the next
+	// process started, or the next attachment, whose log says anew how the
+	// last start went.
+	problemStart
+	problemSources
+)
 
 // overtime is where an agent's turn stopped at its limit is: asked to stop
 // (its end is not news yet), asked for its final report, and that stopped
@@ -198,7 +223,7 @@ func (r *runtime) loop() {
 		if r.ctx.Err() != nil {
 			return
 		}
-		r.setProblem(err)
+		r.setProblem(problemShim, err)
 		r.m.log.Printf("agent %s: %v", r.agent.ID, err)
 		if time.Since(began) > time.Minute {
 			backoff = time.Second
@@ -246,16 +271,20 @@ func (r *runtime) session() error {
 		drv = wrapDriver(r.agent.ID, drv)
 	}
 	r.client, r.att, r.drv, r.fold = client, att, drv, fold
+	r.attGen++
 	r.lastSeen, r.snapSeq, r.starting, r.stopping = snap.Seq, snap.Seq, false, false
 	if snap.Seq > 0 {
 		r.seenAt, r.answer, r.waits, r.turnSince = snap.SeenAt, snap.Answer, snap.Waits, snap.TurnSince
 	}
 	r.caughtUp = false
+	// Before catching up, which may start a process: what that start
+	// meets is this attachment's to say.
+	r.setProblemLocked(problemShim, "")
+	r.setProblemLocked(problemStart, "")
 	if att.LastSeq <= snap.Seq {
 		r.catchUpLocked()
 	}
 	r.mu.Unlock()
-	r.setProblem(nil)
 
 	for rec := range att.Records {
 		item, peer := r.peerMessage(rec)
@@ -506,13 +535,10 @@ func (r *runtime) kickLocked() {
 	replacing := st.Alive && (r.stopping || st.Restart || r.envRestartDue(st))
 	r.drv.Hold(!fenced || replacing)
 	if !fenced {
-		if msg := "waiting for the network fence: " + why; msg != r.problem {
-			r.problem = msg
-			r.m.hub.publish(event.Event{Agent: r.agent.ID, Time: time.Now().UTC(), Kind: event.KindNotice, Text: msg, Ephemeral: true})
-		}
+		r.setProblemLocked(problemFence, "waiting for the network fence: "+why)
 		r.m.waitForFence(r.agent.IsolationID)
-	} else if strings.HasPrefix(r.problem, "waiting for the network fence") {
-		r.problem = ""
+	} else {
+		r.setProblemLocked(problemFence, "")
 	}
 	st = r.drv.State()
 	if fenced && r.compacted > 0 && r.freeLocked(st) {
@@ -593,35 +619,69 @@ func (r *runtime) kickLocked() {
 			d.SetWritableRoots(roots)
 		}
 		spec := shimproto.Spec{Argv: launchArgv(r.agent.Kind, r.drv.Command(), mcp, shares, r.m.attachDirIn(r.agent.IsolationID)), Dir: r.agent.Workdir, Env: env}
-		client, id := r.client, r.agent.ID
+		client, id, gen := r.client, r.agent.ID, r.attGen
 		go func() {
 			_, err := client.Start(r.ctx, id, spec)
-			r.mu.Lock()
-			r.starting = false
-			r.mu.Unlock()
-			if err != nil {
-				r.setProblem(fmt.Errorf("start %s: %w", r.agent.Kind, err))
-			}
+			r.started(gen, err)
 		}()
 	}
 }
 
-func (r *runtime) setProblem(err error) {
+// started takes in how the process start asked of attachment gen went. One
+// asked of an attachment since replaced is that attachment's no more: the
+// next one reset starting and may have a start of its own under way.
+func (r *runtime) started(gen int, err error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if gen != r.attGen {
+		return
+	}
+	r.starting = false
+	msg := ""
+	if err != nil {
+		msg = fmt.Sprintf("start %s: %v", r.agent.Kind, err)
+	}
+	r.setProblemLocked(problemStart, msg)
+}
+
+// setProblem is setProblemLocked for a source that does not hold the lock,
+// with an error: nil clears it.
+func (r *runtime) setProblem(src problemSource, err error) {
 	msg := ""
 	if err != nil {
 		msg = err.Error()
 	}
-	changed := msg != r.problem
-	r.problem = msg
-	if changed {
-		r.noteBusyLocked()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.setProblemLocked(src, msg)
+}
+
+// setProblemLocked sets what src says keeps the agent from working; ""
+// clears it. Only the problem shown changing is news, as a notice when there
+// is one.
+func (r *runtime) setProblemLocked(src problemSource, msg string) {
+	was := r.problemLocked()
+	r.problems[src] = msg
+	shown := r.problemLocked()
+	if shown == was {
+		return
 	}
-	r.mu.Unlock()
-	if changed && msg != "" {
+	r.noteBusyLocked()
+	if shown != "" {
 		r.m.hub.publish(event.Event{Agent: r.agent.ID, Time: time.Now().UTC(), Kind: event.KindNotice,
-			Text: msg, Ephemeral: true})
+			Text: shown, Ephemeral: true})
 	}
+}
+
+// problemLocked is the problem the agent is shown: the first source's that
+// has one.
+func (r *runtime) problemLocked() string {
+	for _, p := range r.problems {
+		if p != "" {
+			return p
+		}
+	}
+	return ""
 }
 
 func (r *runtime) send(text string) error {
@@ -926,7 +986,7 @@ func (r *runtime) park(on bool) error {
 func (r *runtime) view() (store.Agent, driver.State, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.agent, r.drv.State(), r.problem
+	return r.agent, r.drv.State(), r.problemLocked()
 }
 
 // shown is view as the agent is shown: until its runtime is connected to
@@ -936,10 +996,10 @@ func (r *runtime) shown() (store.Agent, driver.State, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.drv.State()
-	if (r.att == nil || !r.caughtUp) && r.problem == "" {
+	if (r.att == nil || !r.caughtUp) && r.problemLocked() == "" {
 		st.Status = event.StatusStarting
 	}
-	return r.agent, st, r.problem
+	return r.agent, st, r.problemLocked()
 }
 
 func (r *runtime) stop(ctx context.Context) {

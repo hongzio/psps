@@ -542,11 +542,11 @@ func TestAnAgentNotBackYetHoldsTheRound(t *testing.T) {
 	}
 
 	// A problem keeps it from coming back: it holds the round no more.
-	r.setProblem(errors.New("its isolation is down"))
+	r.setProblem(problemShim, errors.New("its isolation is down"))
 	if n := m.childrenBusy(boss.ID); n != 0 {
 		t.Fatalf("%d at work with a problem", n)
 	}
-	r.setProblem(nil)
+	r.setProblem(problemShim, nil)
 	// Back, it is what its log says.
 	r.mu.Lock()
 	r.catchUpLocked()

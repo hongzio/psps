@@ -1906,7 +1906,7 @@ func (r *runtime) noteBusyLocked() {
 	}
 	st := r.drv.State()
 	busy := st.Status == event.StatusWorking || st.Status == event.StatusBlocked || st.Queued > 0 || len(r.outbox) > 0 || r.starting ||
-		(!r.caughtUp && r.problem == "")
+		(!r.caughtUp && r.problemLocked() == "")
 	r.m.setChildBusy(r.agent.MadeBy, r.agent.ID, busy, r.inBackgroundLocked(st))
 }
 

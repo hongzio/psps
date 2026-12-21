@@ -110,7 +110,7 @@ func (r *runtime) autocompact(now time.Time, quiet time.Duration) {
 	if now.Sub(last) < quiet {
 		return
 	}
-	if !r.caughtUp || r.problem != "" {
+	if !r.caughtUp || r.problemLocked() != "" {
 		return
 	}
 	st := r.drv.State()

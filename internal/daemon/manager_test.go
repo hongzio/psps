@@ -2774,9 +2774,135 @@ func TestAnAgentIsStartingUntilItsRuntimeIsConnected(t *testing.T) {
 	if _, st, _ := r.shown(); st.Status != event.StatusStarting {
 		t.Fatalf("shown %s before the shim", st.Status)
 	}
-	r.problem = "isolation dev is down"
+	r.problems[problemShim] = "isolation dev is down"
 	if _, st, p := r.shown(); st.Status == event.StatusStarting || p == "" {
 		t.Fatalf("shown %s, problem %q", st.Status, p)
+	}
+}
+
+// The hole this pins: a process that failed to start left its problem shown
+// after the next one started, for as long as the shim stayed attached, and
+// an agent with a problem is never autocompacted.
+func TestAProcessStartedClearsTheFailedStartBeforeIt(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	m, stop := e.daemon()
+	defer stop()
+	a, err := m.CreateAgent(ctx, api.CreateAgent{Isolation: "dev", Kind: driver.Codex, Prompt: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("first answer", func() bool { return e.hasAssistant(a.ID, "echo: one") && status(m, a.ID) == event.StatusIdle })
+
+	// Its process ends and its workspace goes: the next start fails.
+	r, _ := m.runtime(a.ID)
+	r.mu.Lock()
+	client := r.client
+	r.mu.Unlock()
+	client.Signal(ctx, a.ID, "TERM")
+	e.waitFor("process gone", func() bool { v, _ := m.Agent(a.ID); return !v.State.Alive })
+	if err := os.RemoveAll(a.Workdir); err != nil {
+		t.Fatal(err)
+	}
+	m.Send(a.ID, "two")
+	e.waitFor("the failed start", func() bool {
+		v, _ := m.Agent(a.ID)
+		return strings.HasPrefix(v.Problem, "start codex: ")
+	})
+
+	// Back, the next message starts a process that takes both, on the same
+	// attachment.
+	if err := os.MkdirAll(a.Workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.Send(a.ID, "three")
+	e.waitFor("the held message", func() bool { return e.hasAssistant(a.ID, "echo: two") })
+	if v, _ := m.Agent(a.ID); v.Problem != "" {
+		t.Fatalf("problem %q after a process started", v.Problem)
+	}
+}
+
+// Each source of a problem clears its own: a process that starts says
+// nothing of the fence, and what comes first is the one shown.
+func TestProblemsAreClearedOnlyByTheirOwnSource(t *testing.T) {
+	e := newTestEnv(t)
+	m, stop := e.daemon()
+	defer stop()
+	a, err := m.CreateAgent(context.Background(), api.CreateAgent{Isolation: "dev", Kind: driver.Codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("idle", func() bool { return status(m, a.ID) == event.StatusIdle })
+	r, err := m.newRuntime(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := func() string { _, _, p := r.view(); return p }
+	const fence = "waiting for the network fence: no helper"
+
+	r.mu.Lock()
+	r.setProblemLocked(problemFence, fence)
+	r.mu.Unlock()
+	r.started(r.attGen, errors.New("no such file or directory"))
+	if p := shown(); p != fence {
+		t.Fatalf("shown %q over the fence", p)
+	}
+	r.started(r.attGen, nil)
+	if p := shown(); p != fence {
+		t.Fatalf("a process started cleared the fence: shown %q", p)
+	}
+	r.mu.Lock()
+	r.setProblemLocked(problemFence, "")
+	r.mu.Unlock()
+	if p := shown(); p != "" {
+		t.Fatalf("shown %q with nothing wrong", p)
+	}
+
+	r.started(r.attGen, errors.New("no such file or directory"))
+	r.setProblem(problemShim, errors.New("isolation dev is down"))
+	if p := shown(); p != "isolation dev is down" {
+		t.Fatalf("shown %q over the shim", p)
+	}
+	r.setProblem(problemShim, nil)
+	if p := shown(); p != "start codex: no such file or directory" {
+		t.Fatalf("shown %q once the shim is back", p)
+	}
+}
+
+// A start asked of an attachment since replaced is that attachment's no
+// more: it neither shows its problem nor ends the next attachment's start.
+func TestAStartOfAReplacedAttachmentIsNotTheNextOnes(t *testing.T) {
+	e := newTestEnv(t)
+	m, stop := e.daemon()
+	defer stop()
+	a, err := m.CreateAgent(context.Background(), api.CreateAgent{Isolation: "dev", Kind: driver.Codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("idle", func() bool { return status(m, a.ID) == event.StatusIdle })
+	r, err := m.newRuntime(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old := r.attGen
+	r.mu.Lock()
+	r.attGen++
+	r.starting = true
+	r.mu.Unlock()
+	r.started(old, errors.New("shim connection closed"))
+	r.mu.Lock()
+	starting, p := r.starting, r.problemLocked()
+	r.mu.Unlock()
+	if !starting || p != "" {
+		t.Fatalf("the old start took over: starting %v, problem %q", starting, p)
+	}
+	r.started(r.attGen, nil)
+	r.mu.Lock()
+	starting = r.starting
+	r.mu.Unlock()
+	if starting {
+		t.Fatal("its own start ended not")
 	}
 }
 
