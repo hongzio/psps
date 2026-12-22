@@ -22,7 +22,7 @@ var assets embed.FS
 // Agent CLI versions are pinned: their protocols are what the drivers parse,
 // so an upgrade is a decision, made here, with the driver tests rerun.
 const (
-	claudeCodeVersion = "2.1.327"
+	claudeCodeVersion = "2.1.355"
 	codexVersion      = "0.170.0"
 	// session-manager-plugin is the one binary ansible's aws_ssm needs that
 	// no package manager carries; it needs no credentials of its own.
