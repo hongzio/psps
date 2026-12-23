@@ -8,6 +8,7 @@
 
 import { Lexer, Tokenizer } from './marked.esm.js'
 import { icons } from './icons.js'
+import { emoji } from './emoji.js'
 
 const root = document.getElementById('app')
 
@@ -783,7 +784,7 @@ function markdown(text, live) {
 function mdBlock(t) {
   switch (t.type) {
     case 'paragraph': return h('p', null, mdInline(t.tokens))
-    case 'text': return t.tokens ? mdInline(t.tokens) : entities(t.text) // a tight list item's
+    case 'text': return t.tokens ? mdInline(t.tokens) : shortcodes(entities(t.text)) // a tight list item's
     case 'heading': return h(`h${t.depth}`, null, mdInline(t.tokens))
     case 'code': return codeBlock(t.text)
     case 'blockquote': return h('blockquote', null, t.tokens.map(mdBlock))
@@ -815,7 +816,7 @@ function mdItem(it) {
 function mdInline(toks) {
   return (toks || []).map((t) => {
     switch (t.type) {
-      case 'text': return t.tokens ? mdInline(t.tokens) : entities(t.text)
+      case 'text': return t.tokens ? mdInline(t.tokens) : shortcodes(entities(t.text))
       case 'escape': return t.text
       case 'strong': return h('strong', null, mdInline(t.tokens))
       case 'em': return h('em', null, mdInline(t.tokens))
@@ -844,6 +845,11 @@ const entities = (s) => s.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(\w+))
   const c = d ? Number(d) : parseInt(x, 16)
   return c > 0 && c <= 0x10ffff && (c < 0xd800 || c > 0xdfff) ? String.fromCodePoint(c) : '�'
 })
+
+// shortcodes turns an emoji's GitHub name in text (:white_check_mark:)
+// into the emoji, as GitHub draws it; one it does not know, and any in
+// code, is left as written.
+const shortcodes = (s) => s.replace(/:([a-z0-9_+-]+):/g, (m, n) => Object.hasOwn(emoji, n) ? emoji[n] : m)
 
 // codeBlock is a fenced block of a message with a button that copies it.
 // The button sits outside the <pre>, so a wide block scrolls under it; with

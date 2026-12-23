@@ -15,7 +15,7 @@ func TestThePagesScriptsParseAsModules(t *testing.T) {
 	if err != nil {
 		t.Skip("no node to parse the scripts with")
 	}
-	for _, name := range []string{"app.js", "icons.js"} {
+	for _, name := range []string{"app.js", "icons.js", "emoji.js"} {
 		f, err := os.Open(filepath.Join("static", "assets", name))
 		if err != nil {
 			t.Fatal(err)
