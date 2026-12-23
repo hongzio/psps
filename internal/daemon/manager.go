@@ -136,6 +136,8 @@ type Manager struct {
 	fence Fence
 	// transferMu lets one approved transfer copy at a time.
 	transferMu sync.Mutex
+	// sentKeys are the messages lately sent with a key (MessageOnce).
+	sentKeys sentKeys
 	// reconciled: Reconcile has given every live agent a runtime, as it
 	// does after the API is up; until then a live agent may have none.
 	reconciled atomic.Bool

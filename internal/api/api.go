@@ -570,6 +570,9 @@ type Message struct {
 	// Files go with Text, which may then be empty: images or any other
 	// file.
 	Files []Attachment `json:"files,omitempty"`
+	// Key, if given, is the sender's own for this message: sent again with
+	// it, as one does whose answer was lost, it is not a second one.
+	Key string `json:"key,omitempty"`
 }
 
 // An Attachment is a file sent with a message: its name, which a file

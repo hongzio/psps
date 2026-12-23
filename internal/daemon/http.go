@@ -358,7 +358,7 @@ func (m *Manager) Handler() http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		v, err := m.MessageWith(r.Context(), r.PathValue("id"), req)
+		v, err := m.MessageOnce(r.Context(), r.PathValue("id"), req)
 		reply(w, v, err)
 	})
 	// A file sent with a message, by the name it is kept under: the same

@@ -60,9 +60,10 @@ async function signedOut() {
   }
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, signal) {
   const res = await fetch(path, {
     method,
+    signal,
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Psps-Request': '1' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -940,6 +941,8 @@ function follow(id) {
   es.onmessage = (m) => {
     const e = JSON.parse(m.data)
     apply(c, e)
+    // One in the history a page opens with is long past.
+    if (e.kind === 'user' && c.ready) arrived(id, e)
     // Status rides the same stream; show it now rather than at the next poll.
     // One in the history is long past: the agent's list says what it is now.
     if (e.kind === 'status' && !e.ephemeral && c.ready) {
@@ -1437,8 +1440,83 @@ function route() {
 }
 window.addEventListener('popstate', route)
 
+// ---- Messages on their way: one sent shows in its conversation at once,
+// and stays until the agent has read it, when its event takes its place.
+// One that did not go says so there, to try again or drop.
+
+const outgoing = new Map() // agent id -> [{ key, text, state, error, at }]
+const sendTimeout = 30000
+
+function sendOut(id, text) {
+  // The key makes a message sent twice, its answer lost, arrive once.
+  const m = { key: Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join(''), text }
+  if (!outgoing.has(id)) outgoing.set(id, [])
+  outgoing.get(id).push(m)
+  return deliver(id, m, true)
+}
+
+async function deliver(id, m, first) {
+  m.state = 'sending'
+  redrawOut(id, first)
+  try {
+    await api('POST', `/v1/agents/${enc(id)}/messages`, { text: m.text, key: m.key }, AbortSignal.timeout(sendTimeout))
+    m.state = 'sent'
+    m.at = Date.now()
+    setTimeout(redrawOut, outgoingFor + 100, id)
+  } catch (e) {
+    m.state = 'failed'
+    m.error = e instanceof Unauthorized ? 'signed out' : e.name === 'TimeoutError' ? 'no answer from the daemon' : e.message
+    if (e instanceof Unauthorized) { S.authed = false; render() }
+  }
+  redrawOut(id)
+  return m.state === 'sent'
+}
+
+function redrawOut(id, forceBottom) {
+  if (id === S.sub) { if (forceBottom) subStick = true; renderSubChat() }
+  else if (id === S.sel && S.view === 'agent') renderConvo(forceBottom)
+}
+
+function dropOut(id, m) {
+  const rest = (outgoing.get(id) || []).filter((x) => x !== m)
+  if (rest.length) outgoing.set(id, rest)
+  else outgoing.delete(id)
+}
+
+// arrived takes away the message whose event came: the one that says the
+// same, or, the daemon having changed its words, the first of those sent.
+function arrived(id, e) {
+  const list = outgoing.get(id)
+  if (!list || !isSent({ kind: 'user', text: e.text || '' })) return
+  const text = (e.text || '').trim()
+  const m = list.find((x) => x.text === text) || list.find((x) => x.state === 'sent')
+  if (m) dropOut(id, m)
+}
+
+// outgoingFor is how long one sent stays with its agent idle and nothing
+// queued: its event came before this page could hear it.
+const outgoingFor = 5000
+
+function outgoingViews(a) {
+  const idle = (a.state?.status || 'idle') === 'idle' && !a.state?.queued
+  for (const m of [...outgoing.get(a.id) || []]) if (m.state === 'sent' && idle && Date.now() - m.at > outgoingFor) dropOut(a.id, m)
+  return (outgoing.get(a.id) || []).map((m) => {
+    const word = m.state === 'failed' ? `Not sent: ${m.error}` : m.state === 'sending' ? 'Sending…' : a.state?.status === 'working' ? 'Queued' : 'Sent'
+    if (m.node && m.word === word) return m.node
+    m.word = word
+    return m.node = h('div', { class: 'msg-out ' + m.state },
+      h('div', { class: 'msg-user text' }, h('div', { class: 'msg-body' }, richText(m.text))),
+      h('div', { class: 'msg-out-state', role: m.state === 'failed' ? 'alert' : 'status' }, h('span', null, word),
+        m.state === 'failed' ? [
+          h('button', { type: 'button', class: 'btn small primary', onclick: () => deliver(a.id, m) }, 'Retry'),
+          h('button', { type: 'button', class: 'btn small', onclick: () => { dropOut(a.id, m); redrawOut(a.id) } }, 'Discard')] : null))
+  })
+}
+
 async function send(text, images) {
   const id = S.sel
+  // A command may be psps's own, done and never read by the agent.
+  if (!images?.length && !text.startsWith('/')) return sendOut(id, text)
   // /btw: the drawer opens on its subagents at once, its fork taking a while.
   if (/^\/btw\s+\S/.test(text)) {
     if (S.sub) dropSub()
@@ -3546,7 +3624,8 @@ function renderConvo(forceBottom) {
     c.earlier.textContent = from ? `${from} earlier` : c.loadingEarlier ? 'Loading earlier…' : 'Earlier'
     items.unshift(c.earlier)
   }
-  if (!items.length) items.push(h('div', { class: 'empty' }, c.ready ? 'Nothing yet: the first message you send starts it.' : 'Loading…'))
+  const out = outgoingViews(a)
+  if (!items.length && !out.length) items.push(h('div', { class: 'empty' }, c.ready ? 'Nothing yet: the first message you send starts it.' : 'Loading…'))
   // While it works, three dots under its last word, where its next comes;
   // not under a reply it is writing, which has a cursor of its own.
   const last = c.entries[c.entries.length - 1]
@@ -3555,6 +3634,7 @@ function renderConvo(forceBottom) {
       h('span', { class: 'typing' }, h('i'), h('i'), h('i')))
     items.push(c.typing)
   }
+  items.push(...out)
   // Nodes already in place stay, so what is read does not move. Those
   // gone go first: the rest are then in order, and none is moved.
   const keep = new Set(items)
@@ -9345,6 +9425,8 @@ function subFollow(id) {
   es.onmessage = (m) => {
     const e = JSON.parse(m.data)
     apply(c, e)
+    // One in the history a page opens with is long past.
+    if (e.kind === 'user' && c.ready) arrived(id, e)
     if (e.kind === 'status' && !e.ephemeral && c.ready) {
       const a = sideById(id)
       if (a && a.state?.status !== e.status) { a.state = { ...a.state, status: e.status }; noteTurns() }
@@ -9396,13 +9478,15 @@ function renderSubChat() {
   const c = convo(a.id)
   const all = groupTools(c.entries)
   const items = all.slice(-subShown).map((en) => drawEntry(en, a)).filter(Boolean)
-  if (!items.length) items.push(h('div', { class: 'empty' }, c.ready ? 'Nothing yet.' : 'Loading…'))
+  const out = outgoingViews(a)
+  if (!items.length && !out.length) items.push(h('div', { class: 'empty' }, c.ready ? 'Nothing yet.' : 'Loading…'))
   const last = c.entries[c.entries.length - 1]
   if (c.ready && a.state?.status === 'working' && !(last?.kind === 'assistant' && last.live)) {
     c.typing ||= h('div', { class: 'typing-row', role: 'status', 'aria-label': `${agentTitle(a)} is working` },
       h('span', { class: 'typing' }, h('i'), h('i'), h('i')))
     items.push(c.typing)
   }
+  items.push(...out)
   const keep = new Set(items)
   for (const node of [...inner.children]) if (!keep.has(node)) node.remove()
   let at = inner.firstChild
@@ -9454,6 +9538,7 @@ function subComposer(a) {
     setDraft(a.id, '')
     grow()
     subStick = true
+    if (!text.startsWith('/')) { await sendOut(a.id, text); return }
     await guarded(async () => {
       const r = await api('POST', `/v1/agents/${enc(a.id)}/messages`, { text })
       if (r.done) { toast(r.done); await refreshAgents() }

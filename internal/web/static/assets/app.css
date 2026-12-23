@@ -521,6 +521,12 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .msg-user { align-self: flex-end; max-width: min(85%, 640px); background: var(--accent-soft); padding: 10px 14px; border-radius: 14px 14px 4px 14px; }
 .msg-user-row { align-self: flex-end; display: flex; align-items: center; gap: 4px; max-width: min(85%, 640px); min-width: 0; }
 .msg-user-row .msg-user { max-width: 100%; min-width: 0; }
+/* A message on its way: as it will be, fainter until the agent has it. */
+.msg-out { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: min(85%, 640px); min-width: 0; }
+.msg-out .msg-user { max-width: 100%; min-width: 0; }
+.msg-out.sending .msg-user, .msg-out.sent .msg-user { opacity: .7; }
+.msg-out.failed .msg-user { outline: 1px solid var(--err); }
+.msg-out-state { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 /* A message's images: as high as one another, so the conversation does
    not move as they load. */
 .msg-images { display: flex; flex-wrap: wrap; gap: 6px; }
