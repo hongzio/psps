@@ -212,8 +212,8 @@ func TestHostCheckAndHeaders(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("font: %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
 	}
-	if cc := do(h, "GET", "/assets/app.js", nil).Header().Get("Cache-Control"); cc != "" {
-		t.Fatalf("app.js Cache-Control = %q, want none", cc)
+	if cc := do(h, "GET", "/assets/app.js", nil).Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("app.js Cache-Control = %q, want no-cache", cc)
 	}
 }
 

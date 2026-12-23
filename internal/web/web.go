@@ -145,10 +145,11 @@ func (s *Server) Handler() http.Handler {
 	assets, _ := fs.Sub(static, "static")
 	files := http.FileServer(http.FS(assets))
 	mux := http.NewServeMux()
+	page := loadAssets()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, assets, "index.html")
+		page.index.serve(w, r, "no-cache")
 	})
-	mux.Handle("GET /assets/", fonts(files))
+	mux.Handle("GET /assets/", page.serveAsset(fonts(files)))
 	mux.HandleFunc("GET /login", s.login)
 	// A page asks whether it is still signed in when its change stream ends:
 	// an EventSource never says it was refused.
@@ -162,7 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /v1/web/totp", s.requireAuth(http.HandlerFunc(s.totpSet)))
 	mux.Handle("DELETE /v1/web/totp", s.requireAuth(http.HandlerFunc(s.totpRemove)))
 	mux.Handle("/v1/", s.requireAuth(s.API))
-	return s.checkHost(secure(mux))
+	return s.checkHost(secure(compress(mux)))
 }
 
 // fonts lets a browser keep a font: the embedded files carry no date to
@@ -171,7 +172,7 @@ func (s *Server) Handler() http.Handler {
 func fonts(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".woff2") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			w.Header().Set("Cache-Control", keepForGood)
 		}
 		next.ServeHTTP(w, r)
 	})
