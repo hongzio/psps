@@ -1042,6 +1042,13 @@ type EventsTail struct {
 	Earlier bool          `json:"earlier"`
 }
 
+// ToolOutput is the start of what a tool call put out (GET
+// .../outputs?events=ID), and how many lines come after it.
+type ToolOutput struct {
+	Text string `json:"text"`
+	More int    `json:"more,omitempty"`
+}
+
 // Ask is an ask as the operator sees it: an agent's, by the ID it goes
 // by now, with its name and isolation.
 type Ask struct {

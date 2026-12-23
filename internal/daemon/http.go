@@ -349,6 +349,7 @@ func (m *Manager) Handler() http.Handler {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /v1/agents/{id}/events", m.handleEvents)
+	mux.HandleFunc("GET /v1/agents/{id}/outputs", m.handleOutputs)
 	mux.HandleFunc("GET /v1/events", m.handleEvents)
 	mux.HandleFunc("GET /v1/changes", m.handleChanges)
 	mux.HandleFunc("POST /v1/agents/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
@@ -1015,6 +1016,10 @@ func reply(w http.ResponseWriter, v any, err error) {
 // event ?before=ID if given: as JSON {events, earlier}, or followed, with
 // earlier in the ready event. A long one is then read from its end, the
 // rest fetched as it is scrolled up to.
+//
+// ?view=web serves an agent's events as the web draws them (webevents.go):
+// slimmer, a tail not always from a turn's start (store.EventsWindow), and,
+// followed, gone on with from the browser's Last-Event-ID.
 func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 	agentID := r.PathValue("id")
 	if agentID != "" {
@@ -1029,6 +1034,11 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
 	tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
 	follow := r.URL.Query().Get("follow") == "1"
+	webView := r.URL.Query().Get("view") == "web"
+	if webView && agentID == "" {
+		reply(w, nil, badRequest(errors.New("the web's view is of one agent")))
+		return
+	}
 	if tail > 0 && (agentID == "" || after > 0 || follow && before > 0) {
 		reply(w, nil, badRequest(errors.New("a tail is an agent's, from its end, before an event only unfollowed")))
 		return
@@ -1037,6 +1047,11 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if !follow {
 		if agentID == "" {
 			reply(w, nil, badRequest(errors.New("history needs an agent")))
+			return
+		}
+		if webView && tail > 0 {
+			evs, earlier, asked, err := m.webTail(agentID, before, tail)
+			reply(w, webTail{Events: newWebView().events(evs), Earlier: earlier, Asked: asked}, err)
 			return
 		}
 		if tail > 0 {
@@ -1050,6 +1065,10 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 		evs, err := m.store.Events(agentID, after, 0)
 		if evs == nil {
 			evs = []event.Event{}
+		}
+		if webView {
+			reply(w, newWebView().events(evs), err)
+			return
 		}
 		reply(w, evs, err)
 		return
@@ -1067,40 +1086,67 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
-	send := func(e event.Event) bool {
+	web := newWebStream(w, flusher.Flush)
+	write := func(e event.Event) error {
 		b, _ := json.Marshal(e)
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
-			return false
+		_, err := fmt.Fprintf(w, "data: %s\n\n", b)
+		return err
+	}
+	if webView {
+		write = web.write
+		// Its connection was lost, and the browser asks again as it first
+		// did: it has the history up to there.
+		if id, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64); id > 0 {
+			after, tail = id, 0
 		}
-		flusher.Flush()
-		return true
 	}
 	last := after
 	if agentID != "" {
 		var evs []event.Event
-		var earlier bool
 		var err error
-		if tail > 0 {
-			evs, earlier, err = m.store.EventsTail(agentID, 0, tail)
-		} else {
+		// What the ready event says: with a tail, whether there is more.
+		ready := struct {
+			Earlier *bool  `json:"earlier,omitempty"`
+			Asked   string `json:"asked,omitempty"`
+		}{Earlier: new(bool)}
+		switch {
+		case webView && tail > 0:
+			evs, *ready.Earlier, ready.Asked, err = m.webTail(agentID, 0, tail)
+		case tail > 0:
+			evs, *ready.Earlier, err = m.store.EventsTail(agentID, 0, tail)
+		default:
 			evs, err = m.store.Events(agentID, after, 0)
+			if webView && after > 0 {
+				ready.Earlier = nil
+			}
 		}
 		if err != nil {
 			return
 		}
+		// Sent as one: a flush for each would compress each alone.
 		for _, e := range evs {
-			if !send(e) {
+			if write(e) != nil {
 				return
 			}
 			last = e.ID
 		}
 		// The history is all there: an agent with none has none, rather
 		// than one still on its way.
-		if _, err := fmt.Fprintf(w, "event: ready\ndata: {\"earlier\":%t}\n\n", earlier); err != nil {
+		b, _ := json.Marshal(ready)
+		if _, err := fmt.Fprintf(w, "event: ready\ndata: %s\n\n", b); err != nil {
 			return
 		}
 	}
 	flusher.Flush()
+	send := func(e event.Event) error {
+		if webView {
+			return web.send(e)
+		}
+		err := write(e)
+		flusher.Flush()
+		return err
+	}
+	defer web.timer.Stop()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for {
@@ -1109,11 +1155,15 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if e.ID != 0 && e.ID <= last && agentID != "" {
 				continue
 			}
-			if !send(e) {
+			if send(e) != nil {
 				return
 			}
 			if e.ID > last {
 				last = e.ID
+			}
+		case <-web.timer.C:
+			if web.tick() != nil {
+				return
 			}
 		case <-heartbeat.C:
 			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {

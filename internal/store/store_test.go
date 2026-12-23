@@ -852,3 +852,59 @@ func TestRenameEnvCarriesWhatNamesIt(t *testing.T) {
 		t.Fatalf("lead settings = %+v", l.Settings)
 	}
 }
+
+// A window is a tail that a long turn does not make long: it then begins
+// in the turn's middle, saying what was asked, but never after an approval
+// still open.
+func TestEventsWindowIsNoLongerForALongTurn(t *testing.T) {
+	s := open(t)
+	now := time.Now()
+	if err := s.PutIsolation(Isolation{ID: "dev", Name: "dev", Container: "c", Image: "img", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	history := func(agent string, evs ...event.Event) {
+		t.Helper()
+		if err := s.CreateAgent(Agent{ID: agent, Kind: driver.Claude, IsolationID: "dev", Workdir: "/w", CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		for i, e := range evs {
+			e.Agent, e.Src = agent, int64(i+1)
+			if _, err := s.Commit(agent, e.Src, []event.Event{e}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	user := event.Event{Kind: event.KindUser, Text: "do it"}
+	step := event.Event{Kind: event.KindReasoning, Text: "x"}
+	ask := func(id string) event.Event {
+		return event.Event{Kind: event.KindApproval, Approval: &event.Approval{ID: id}}
+	}
+	done := func(id string) event.Event {
+		return event.Event{Kind: event.KindApprovalDone, Approval: &event.Approval{ID: id, Decision: "accept"}}
+	}
+	history("plain", user, step, user, step, step, step, step, step, step, step)
+	history("asks", user, ask("a"), done("a"), ask("b"), step, step, step, step, step, step)
+	for _, c := range []struct {
+		agent       string
+		before      int64
+		limit       int
+		first, last int64
+		earlier     bool
+		asked       string
+	}{
+		{"plain", 0, 2, 9, 10, true, "do it"}, // the message is 8 back, past 6
+		{"plain", 0, 3, 3, 10, true, ""},      // within 9: whole turns, as a tail
+		{"plain", 0, 100, 1, 10, false, ""},   // all there is
+		{"plain", 9, 2, 3, 8, true, ""},       // the page before the first
+		{"plain", 3, 5, 1, 2, false, ""},      // and before that
+		{"asks", 0, 1, 4, 10, true, "do it"},  // back to b, still open; a is decided
+	} {
+		evs, earlier, asked, err := s.EventsWindow(c.agent, c.before, c.limit)
+		if err != nil || len(evs) == 0 || evs[0].ID != c.first || evs[len(evs)-1].ID != c.last || earlier != c.earlier || asked != c.asked {
+			t.Errorf("%+v: %d events, earlier %v, asked %q, %v", c, len(evs), earlier, asked, err)
+			if len(evs) > 0 {
+				t.Errorf("  from %d to %d", evs[0].ID, evs[len(evs)-1].ID)
+			}
+		}
+	}
+}

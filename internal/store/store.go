@@ -1096,23 +1096,89 @@ func (s *Store) EventsTail(agentID string, before int64, limit int) (evs []event
 			return nil, false, err
 		}
 	}
+	evs, err = s.eventsFrom(agentID, start, before)
+	return evs, earlier, err
+}
+
+// eventsFrom is an agent's events from start up to before.
+func (s *Store) eventsFrom(agentID string, start, before int64) (evs []event.Event, err error) {
 	rows, err := s.db.Query(`SELECT body FROM events WHERE agent = ? AND id >= ? AND id < ? ORDER BY id`, agentID, start, before)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		var e event.Event
 		if err := json.Unmarshal([]byte(body), &e); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		evs = append(evs, e)
 	}
-	return evs, earlier, rows.Err()
+	return evs, rows.Err()
+}
+
+// windowReach is how many times its limit a window may be, to begin at a
+// user message.
+const windowReach = 3
+
+// EventsWindow is EventsTail, but no turn makes it long: one of thousands
+// of events is not read whole for its last. Where the user message is
+// further back than windowReach times limit, the window is the last limit
+// events, or from the first approval in the turn not decided yet, which
+// must not go unseen, and asked is that message's text.
+func (s *Store) EventsWindow(agentID string, before int64, limit int) (evs []event.Event, earlier bool, asked string, err error) {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	limit = max(limit, 1)
+	// nth is the ID of the nth event from the window's end, 0 if there are fewer.
+	nth := func(n int) (id int64, err error) {
+		err = s.db.QueryRow(`SELECT id FROM events WHERE agent = ? AND id < ? ORDER BY id DESC LIMIT 1 OFFSET ?`, agentID, before, n-1).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return id, err
+	}
+	start, err := nth(limit)
+	if err != nil {
+		return nil, false, "", err
+	}
+	if start > 0 {
+		var turn int64
+		err := s.db.QueryRow(`SELECT id, COALESCE(json_extract(body, '$.text'), '') FROM events
+			WHERE agent = ? AND id <= ? AND json_extract(body, '$.kind') = 'user' ORDER BY id DESC LIMIT 1`, agentID, start).Scan(&turn, &asked)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, false, "", err
+		}
+		reach, err := nth(limit * windowReach)
+		if err != nil {
+			return nil, false, "", err
+		}
+		if turn >= reach {
+			start, asked = turn, ""
+		} else {
+			var open sql.NullInt64
+			if err := s.db.QueryRow(`SELECT MIN(e.id) FROM events e WHERE e.agent = ? AND e.id >= ? AND e.id < ? AND json_extract(e.body, '$.kind') = 'approval'
+				AND NOT EXISTS (SELECT 1 FROM events d WHERE d.agent = e.agent AND d.id > e.id AND json_extract(d.body, '$.kind') = 'approval_done'
+					AND json_extract(d.body, '$.approval.id') = json_extract(e.body, '$.approval.id'))`, agentID, turn, start).Scan(&open); err != nil {
+				return nil, false, "", err
+			}
+			if open.Valid {
+				start = open.Int64
+			}
+		}
+	}
+	if start > 0 {
+		if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM events WHERE agent = ? AND id < ?)`, agentID, start).Scan(&earlier); err != nil {
+			return nil, false, "", err
+		}
+	}
+	evs, err = s.eventsFrom(agentID, start, before)
+	return evs, earlier, asked, err
 }
 
 // Pending is a user message the daemon accepted and the agent's log does not

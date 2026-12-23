@@ -613,8 +613,9 @@ function placeFloating(anchor, list) {
 
 // A conversation is read from its end: first is the earliest event it has,
 // more whether the daemon has any before it, and log every stored event it
-// has, to fold again with the earlier when they come.
-const newConvo = () => ({ lastID: 0, entries: [], byItem: new Map(), log: [], first: 0, firstSrc: 0, more: false })
+// has, to fold again with the earlier when they come. asked is the message
+// that began the turn first is in the middle of, "" where it begins one.
+const newConvo = () => ({ lastID: 0, entries: [], byItem: new Map(), log: [], first: 0, firstSrc: 0, more: false, asked: '' })
 
 function convo(id) {
   if (!S.convos.has(id)) S.convos.set(id, newConvo())
@@ -661,7 +662,9 @@ function apply(c, e) {
       if (e.tool) {
         if (e.tool.name) en.name = e.tool.name
         if (e.tool.summary) en.summary = e.tool.summary
-        en.output = (e.tool.output || '').slice(0, 16384)
+        // What it put out is asked for as it is opened (toolOutput).
+        en.output = ''
+        en.outID = e.tool.out ? e.id : 0
         en.state = e.tool.is_error ? 'failed' : 'ok'
       }
       break
@@ -933,7 +936,7 @@ function follow(id) {
   // Opened for the first time, only the history's end comes: the earlier
   // is fetched as it is scrolled up to.
   const tail = !c.lastID
-  const es = new EventSource(`/v1/agents/${encodeURIComponent(id)}/events?follow=1&` + (tail ? `tail=${tailEvents}` : `after=${c.lastID}`))
+  const es = new EventSource(eventsURL(id, 'follow=1&' + (tail ? `tail=${tailEvents}` : `after=${c.lastID}`)))
   es.onmessage = (m) => {
     const e = JSON.parse(m.data)
     apply(c, e)
@@ -954,8 +957,7 @@ function follow(id) {
   }
   // After its history: an agent with none has none yet.
   es.addEventListener('ready', (m) => {
-    if (tail) { try { c.more = !!JSON.parse(m.data).earlier } catch { c.more = false } }
-    c.ready = true
+    heardReady(c, m)
     if (S.sel === id) scheduleConvo()
   })
   es.onerror = () => {
@@ -965,11 +967,62 @@ function follow(id) {
   S.esFor = id
 }
 
+// eventsURL reads an agent's events as this page draws them: a tool call
+// without its input, and its output only said to be there.
+const eventsURL = (id, q) => `/v1/agents/${encodeURIComponent(id)}/events?view=web&${q}`
+
+// heardReady: the history asked for is all there. One gone on with after a
+// lost connection says nothing of what comes before, which is as it was.
+function heardReady(c, m) {
+  const d = JSON.parse(m.data)
+  if ('earlier' in d) { c.more = d.earlier; c.asked = d.asked || '' }
+  c.ready = true
+  c.stuck = false
+}
+
 // tailEvents is how many of the last events come at first, earlierEvents
 // how many more each time the earlier are scrolled up to; both reach back
-// to a message the person sent.
-const tailEvents = 400
-const earlierEvents = 1500
+// to a message the person sent, unless that is far.
+const tailEvents = 100
+const earlierEvents = 400
+
+// A hidden tab stops following in a while, and goes on from there when it
+// is shown again: what it would not show costs nothing.
+const hiddenFor = 15000
+let hiding = 0
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(hiding)
+  if (document.hidden) {
+    hiding = setTimeout(() => { S.es?.close(); S.subEs?.close() }, hiddenFor)
+    return
+  }
+  if (S.esFor && S.esFor === S.sel) follow(S.sel)
+  if (S.subFor && S.subFor === S.sub) subFollow(S.sub)
+})
+
+// prefetch reads the end of a conversation about to be opened: the pointer
+// rests on its row, or presses it. Opened, it is there, and followed on.
+const prefetching = new Set()
+async function prefetch(id) {
+  const c = convo(id)
+  if (c.lastID || c.ready || prefetching.has(id) || S.esFor === id || navigator.connection?.saveData) return
+  prefetching.add(id)
+  const r = await api('GET', eventsURL(id, `tail=${tailEvents}`)).catch(() => null)
+  prefetching.delete(id)
+  // Opened meanwhile, it is followed from its end already.
+  if (!r?.events?.length || c.lastID || c.ready || S.esFor === id || S.convos.get(id) !== c) return
+  for (const e of r.events) apply(c, e)
+  c.more = r.earlier
+  c.asked = r.asked || ''
+  c.ready = true
+}
+
+let resting = 0
+const prefetchOn = (id) => ({
+  onpointerenter: () => { clearTimeout(resting); resting = setTimeout(prefetch, 80, id) },
+  onpointerleave: () => clearTimeout(resting),
+  onpointerdown: () => prefetch(id),
+})
 
 // loadEarlier fetches the events before the first the conversation has and
 // draws them above, the one read staying where it was. It is true when they
@@ -979,9 +1032,11 @@ async function loadEarlier(id) {
   if (!c.more || c.loadingEarlier) return false
   c.loadingEarlier = true
   if (S.sel === id) scheduleConvo()
-  const r = await guarded(() => api('GET', `/v1/agents/${encodeURIComponent(id)}/events?tail=${earlierEvents}&before=${c.first}`))
+  const r = await guarded(() => api('GET', eventsURL(id, `tail=${earlierEvents}&before=${c.first}`)))
   c.loadingEarlier = false
-  if (r) prepend(c, r.events || [], !!r.earlier)
+  // stuck: not asked for again by itself, only by the person.
+  c.stuck = !r
+  if (r) { c.asked = r.asked || ''; prepend(c, r.events || [], !!r.earlier) }
   if (S.sel === id) showEarlier(c)
   return !!r
 }
@@ -1602,6 +1657,7 @@ function renderSidebar() {
     return h('button', {
       class: 'agent' + (a.id === S.sel && S.view === 'agent' ? ' selected' : '') + (a.id === S.cursor ? ' cursor' : '') + (a.archived_at ? ' archived' : ''),
       'data-line': a.line || a.id, 'data-agent': a.id, 'data-group': a.archived_at ? 'archived' : 'live', onclick: () => select(a.id),
+      ...prefetchOn(a.id),
     }, dot, nameWithAge(a, mark),
       h('span', { class: 'meta with-marks' }, h('span', { class: 'meta-text' }, meta), marks, iconPick(a)))
   }
@@ -3416,10 +3472,11 @@ function onConvoScroll(box, id) {
   hideBmPop()
   stick = box.scrollHeight - box.scrollTop - box.clientHeight < 8
   // Drawing the earlier would stop a scroll the buttons began.
-  if (box.scrollTop < 400 && Date.now() > goingUntil) {
+  // Those not here yet are asked for sooner, to be there when it gets there.
+  if (box.scrollTop < 1500 && Date.now() > goingUntil) {
     const c = convo(id)
-    if (c.hidden) showEarlier(c)
-    else if (c.more) loadEarlier(id)
+    if (c.hidden) { if (box.scrollTop < 400) showEarlier(c) }
+    else if (c.more && (!c.stuck || box.scrollTop < 400)) loadEarlier(id)
   }
   if (!lastSentQueued) { lastSentQueued = true; requestAnimationFrame(() => { lastSentQueued = false; renderLastSent(); renderAskJump() }) }
 }
@@ -3441,7 +3498,7 @@ function drawnSig(en, a) {
       return `user|${rewindable(a)}|${ed ? 'edit:' + !!ed.sending : ''}|${bmIndex.has(bmKey(a.id, en.id))}`
     }
     case 'assistant': return `assistant|${label(a)}|${en.live}|${en.text.length}|${en.text.slice(-32)}|${en.ev}|${bmIndex.has(bmKey(a.id, en.ev))}`
-    case 'tool': return `tool|${en.state}|${en.name}|${en.summary}|${en.output.length}`
+    case 'tool': return `tool|${en.state}|${en.name}|${en.summary}|${en.output.length}|${en.outID || ''}`
     case 'tools': return 'tools|' + en.runs.map((x) => drawnSig(x, a)).join('/')
     case 'steps': return 'steps|' + en.steps.map((x) => x.kind === 'reasoning' ? 'r' + x.text.length : x.kind === 'approval' ? 'a' : drawnSig(x, a)).join('/')
     case 'approval': return `approval|${en.decision}|${JSON.stringify(en.answers || null)}`
@@ -3515,6 +3572,9 @@ function renderConvo(forceBottom) {
   if (stick) box.scrollTop = box.scrollHeight
   renderLastSent()
   renderAskJump()
+  // Folded, what came may not fill the screen, which could not be scrolled
+  // up then: the earlier come by themselves until it does.
+  if (c.ready && c.more && !c.hidden && !c.stuck && box.clientHeight && box.scrollHeight < box.clientHeight * 1.5) loadEarlier(a.id)
 }
 
 // A message the person sent, receipts psps sent the agent, or answers to
@@ -3616,14 +3676,16 @@ function renderLastSent() {
   for (let n = inner.lastElementChild; n; n = n.previousElementSibling) {
     if (sentBy.has(n) && n.getBoundingClientRect().top < line) { node = n; break }
   }
-  bar.hidden = !node
-  if (!node) return
-  const en = sentBy.get(node)
+  const c = convo(S.sel)
+  // The turn's message may be earlier than what is here: gone to, it comes.
+  const asked = !node && c.more && c.asked && isSent({ kind: 'user', text: c.asked }) ? { text: c.asked } : null
+  bar.hidden = !node && !asked
+  if (bar.hidden) return
+  const en = asked || sentBy.get(node)
   const btn = bar.querySelector('.last-sent')
   const text = en.text.replace(/\s+/g, ' ').trim()
   if (btn.textContent !== text) { btn.textContent = text; btn.title = en.text }
-  btn.onclick = () => node.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  const c = convo(S.sel)
+  btn.onclick = () => asked ? goSent(-1) : node.scrollIntoView({ block: 'start', behavior: 'smooth' })
   bar.querySelector('[data-go=up]').disabled = !sentNear(-1) && !c.hidden && !c.more
   bar.querySelector('[data-go=down]').disabled = !sentNear(1)
   const box = document.getElementById('convo')
@@ -3727,6 +3789,37 @@ function stamp(time) {
 // read only.
 const toolMarks = { ok: 'check', failed: 'x', running: 'ellipsis' }
 
+// readOutputs asks for what tool calls put out, all in one: of a fold just
+// opened, the first outputsAhead, so that one opened next shows at once.
+const outputsAhead = 40
+function readOutputs(id, runs) {
+  const want = runs.filter((x) => x.kind === 'tool' && x.outID && !x.out && !x.outAsk).slice(0, outputsAhead)
+  if (!want.length) return
+  const ask = api('GET', `/v1/agents/${enc(id)}/outputs?events=${want.map((x) => x.outID).join(',')}`)
+    .then((r) => { for (const x of want) x.out = r[x.outID] || { text: '' } })
+    .finally(() => { for (const x of want) x.outAsk = null })
+  ask.catch(() => {}) // said where one is shown
+  for (const x of want) x.outAsk = ask
+}
+
+const outText = (o) => o.text + (o.more ? `\n… ${o.more} more lines` : '')
+
+// showOutput fills an opened tool's output in place: drawn anew, it would
+// shut again.
+async function showOutput(a, en, pre) {
+  if (en.out) { pre.textContent = outText(en.out); pre.hidden = !en.out.text; return }
+  pre.textContent = 'Loading…'
+  readOutputs(a.id, [en])
+  try {
+    await en.outAsk
+    pre.textContent = outText(en.out)
+    pre.hidden = !en.out.text
+  } catch (e) {
+    if (e instanceof Unauthorized) { S.authed = false; render(); return }
+    pre.textContent = 'The output could not be read. Close this and open it again to retry.'
+  }
+}
+
 function entryView(en, a, frozen) {
   switch (en.kind) {
     case 'user': {
@@ -3767,10 +3860,12 @@ function entryView(en, a, frozen) {
       // The summary line is cut to the width; opened, the call's input is
       // shown whole above its output, set apart from it (see .tool .tin).
       const shell = en.name === 'Bash' || en.name === 'shell'
-      return h('details', { class: 'tool' },
+      const tout = en.outID ? h('pre', { class: 'tout' }, en.out ? outText(en.out) : 'Loading…') : null
+      if (en.outID && en.out && !en.out.text) tout.hidden = true
+      return h('details', { class: 'tool', ontoggle: (e) => { if (tout && e.target.open) showOutput(a, en, tout) } },
         h('summary', null, h('span', { class: 'mark ' + en.state }, mark), h('span', { class: 'tname' }, en.name), h('span', { class: 'tsum' }, en.summary)),
         en.summary ? h('pre', { class: 'tin' + (shell ? ' shell' : '') }, en.summary) : null,
-        out ? h('pre', { class: 'tout' }, clip(out, 40)) : null)
+        tout || (out ? h('pre', { class: 'tout' }, clip(out, 40)) : null))
     }
     case 'tools': {
       const first = en.runs[0]
@@ -3779,7 +3874,7 @@ function entryView(en, a, frozen) {
       const state = states.includes('failed') ? 'failed' : states.includes('running') ? 'running' : 'ok'
       return h('details', {
         class: 'tool tools', open: S.openTools.has(key),
-        ontoggle: (e) => { if (e.target.open) S.openTools.add(key); else S.openTools.delete(key) },
+        ontoggle: (e) => { if (e.target.open) { S.openTools.add(key); readOutputs(a.id, en.runs) } else S.openTools.delete(key) },
       },
         h('summary', null, h('span', { class: 'mark ' + state }, icon(toolMarks[state])),
           h('span', { class: 'tname' }, first.name), h('span', { class: 'tsum' }, first.summary), h('span', { class: 'tcount' }, `×${en.runs.length}`)),
@@ -3798,7 +3893,7 @@ function entryView(en, a, frozen) {
       if (approvals) parts.push(`${approvals} approval${approvals === 1 ? '' : 's'}`)
       return h('details', {
         class: 'steps', open: S.openSteps.has(key),
-        ontoggle: (e) => { if (e.target.open) S.openSteps.add(key); else S.openSteps.delete(key) },
+        ontoggle: (e) => { if (e.target.open) { S.openSteps.add(key); readOutputs(a.id, runs) } else S.openSteps.delete(key) },
       },
         h('summary', null, h('span', { class: 'caret' }, icon('chevron-right')), parts.join(' · '),
           failed ? h('span', { class: 'failed' }, ` · ${failed} failed`) : null),
@@ -8455,6 +8550,9 @@ function renderFiles() {
   }, l, data ? h('span', { class: 'n' }, String(docs.filter(keep).length)) : null)))
   const keep = FILE_CHIPS.find(([k]) => k === S.fChip)[2]
   const rows = []
+  // Those changed are gone by from more of the conversation than it opens with.
+  const c = S.convos.get(a.id)
+  if (c?.ready && c.more && !c.stuck && !c.loadingEarlier && c.log.length < earlierEvents) loadEarlier(a.id).then((ok) => ok && renderFiles())
   const changed = changedFiles(a).filter(([p]) => keep(p))
   const elsewhere = elsewhereFiles(a).filter(keep)
   const q = S.fQuery.trim()
@@ -9243,7 +9341,7 @@ function subFollow(id) {
   if (S.subEs) S.subEs.close()
   const c = convo(id)
   const tail = !c.lastID
-  const es = new EventSource(`/v1/agents/${encodeURIComponent(id)}/events?follow=1&` + (tail ? `tail=${tailEvents}` : `after=${c.lastID}`))
+  const es = new EventSource(eventsURL(id, 'follow=1&' + (tail ? `tail=${tailEvents}` : `after=${c.lastID}`)))
   es.onmessage = (m) => {
     const e = JSON.parse(m.data)
     apply(c, e)
@@ -9253,7 +9351,7 @@ function subFollow(id) {
     }
     if (S.sub === id && c.ready) scheduleSub()
   }
-  es.addEventListener('ready', () => { c.ready = true; if (S.sub === id) scheduleSub() })
+  es.addEventListener('ready', (m) => { heardReady(c, m); if (S.sub === id) scheduleSub() })
   es.onerror = () => {
     if (es.readyState === EventSource.CLOSED && S.sub === id) setTimeout(() => S.sub === id && S.subEs === es && (S.subEs = null, subFollow(id)), 2000)
   }
