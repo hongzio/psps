@@ -160,3 +160,34 @@ func TestAReconnectedPageGoesOnWhereItWas(t *testing.T) {
 		t.Fatalf("again after %s: %v, %s", ids[len(ids)-2], again, ready)
 	}
 }
+
+// A page is told how much is to come before it comes, and counts each
+// event for as much as the daemon did.
+func TestAPageIsToldHowMuchItLoads(t *testing.T) {
+	var out bytes.Buffer
+	atFlush := ""
+	s := newWebStream(&out, func() { atFlush = out.String() })
+	if err := s.history([]event.Event{
+		{ID: 9, Kind: event.KindUser, Text: "안녕"},
+		{ID: 10, Kind: event.KindAssistant, Item: "m", Text: "hello"},
+	}, historyStart{Earlier: new(true), Asked: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	var size int
+	if _, err := fmt.Sscanf(atFlush, "event: loading\ndata: {\"size\":%d,\"earlier\":true,\"asked\":\"why\"}\n\n", &size); err != nil {
+		t.Fatalf("sent first: %q, %v", atFlush, err)
+	}
+	rest := strings.TrimPrefix(out.String(), atFlush)
+	if len(rest) != size {
+		t.Fatalf("said %d bytes, sent %d", size, len(rest))
+	}
+	// As the page's heardPiece counts them.
+	got := 0
+	for _, block := range strings.Split(strings.TrimSuffix(rest, "\n\n"), "\n\n") {
+		id, data, _ := strings.Cut(block, "\n")
+		got += len(strings.TrimPrefix(data, "data: ")) + len(strings.TrimPrefix(id, "id: ")) + 13
+	}
+	if got != size {
+		t.Fatalf("the page counts %d of %d bytes", got, size)
+	}
+}

@@ -60,7 +60,9 @@ async function signedOut() {
   }
 }
 
-async function api(method, path, body, signal) {
+// api asks the daemon. onProgress, if given, hears how much of an answer
+// that says its size has come, from 0 to 1.
+async function api(method, path, body, signal, onProgress) {
   const res = await fetch(path, {
     method,
     signal,
@@ -69,9 +71,23 @@ async function api(method, path, body, signal) {
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (res.status === 401) throw new Unauthorized()
+  const size = onProgress && res.ok && res.body ? +res.headers.get('X-Psps-Size') : 0
+  if (size) return JSON.parse(await readBody(res.body, size, onProgress))
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || res.statusText)
   return data
+}
+
+async function readBody(body, size, onProgress) {
+  const reader = body.getReader(), dec = new TextDecoder()
+  let text = '', got = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + dec.decode()
+    got += value.length
+    text += dec.decode(value, { stream: true })
+    onProgress(Math.min(1, got / size))
+  }
 }
 
 // ---- State
@@ -941,6 +957,7 @@ function follow(id) {
   es.onmessage = (m) => {
     const e = JSON.parse(m.data)
     apply(c, e)
+    if (!c.ready) heardPiece(c, m)
     // One in the history a page opens with is long past.
     if (e.kind === 'user' && c.ready) arrived(id, e)
     // Status rides the same stream; show it now rather than at the next poll.
@@ -959,6 +976,7 @@ function follow(id) {
     if (S.sel === id && c.ready) scheduleConvo()
   }
   // After its history: an agent with none has none yet.
+  es.addEventListener('loading', (m) => heardLoading(c, m))
   es.addEventListener('ready', (m) => {
     heardReady(c, m)
     if (S.sel === id) scheduleConvo()
@@ -974,12 +992,55 @@ function follow(id) {
 // without its input, and its output only said to be there.
 const eventsURL = (id, q) => `/v1/agents/${encodeURIComponent(id)}/events?view=web&${q}`
 
-// heardReady: the history asked for is all there. One gone on with after a
-// lost connection says nothing of what comes before, which is as it was.
-function heardReady(c, m) {
+// How much of the history a conversation opens with has come: the daemon
+// says its size first, before it is compressed, and each event counts for
+// its own (with the "id: " and "data: " lines around it).
+const utf8 = new TextEncoder()
+function heardLoading(c, m) {
   const d = JSON.parse(m.data)
+  heardStart(c, d)
+  c.size = d.size || 0
+  c.got = 0
+  drawLoading(c)
+}
+
+function heardPiece(c, m) {
+  c.got = (c.got || 0) + utf8.encode(m.data).length + m.lastEventId.length + 13
+  drawLoading(c)
+}
+
+// loadingView is shown where a conversation will be until it is there:
+// connecting, then how far its history is.
+function loadingView(c) {
+  c.loadingEl ||= h('div', { class: 'empty convo-loading' }, h('div', { role: 'status' }), h('progress', { max: 1, 'aria-label': 'Conversation loaded' }))
+  drawLoading(c)
+  return c.loadingEl
+}
+
+function drawLoading(c) {
+  if (!c.loadingEl) return
+  const [word, bar] = c.loadingEl.children
+  const part = c.size ? Math.min(1, c.got / c.size) : 0
+  const text = c.size === undefined ? 'Connecting…' : `Loading… ${Math.floor(part * 100)}%`
+  if (word.textContent !== text) word.textContent = text
+  bar.value = part
+}
+
+// earlierText is what the line above a conversation says.
+const earlierText = (c) => c.hidden ? `${c.hidden} earlier` : !c.loadingEarlier ? 'Earlier'
+  : 'Loading earlier…' + (c.earlierPart ? ` ${Math.floor(c.earlierPart * 100)}%` : '')
+
+// heardStart: where a history starts. One gone on with after a lost
+// connection says nothing of what comes before, which is as it was.
+function heardStart(c, d) {
   if ('earlier' in d) { c.more = d.earlier; c.asked = d.asked || '' }
+}
+
+// heardReady: the history asked for is all there.
+function heardReady(c, m) {
+  heardStart(c, JSON.parse(m.data))
   c.ready = true
+  c.loadingEl = null
   c.stuck = false
 }
 
@@ -1034,8 +1095,12 @@ async function loadEarlier(id) {
   const c = convo(id)
   if (!c.more || c.loadingEarlier) return false
   c.loadingEarlier = true
+  c.earlierPart = 0
   if (S.sel === id) scheduleConvo()
-  const r = await guarded(() => api('GET', eventsURL(id, `tail=${earlierEvents}&before=${c.first}`)))
+  const r = await guarded(() => api('GET', eventsURL(id, `tail=${earlierEvents}&before=${c.first}`), undefined, undefined, (part) => {
+    c.earlierPart = part
+    if (c.earlier) c.earlier.textContent = earlierText(c)
+  }))
   c.loadingEarlier = false
   // stuck: not asked for again by itself, only by the person.
   c.stuck = !r
@@ -3617,15 +3682,16 @@ function renderConvo(forceBottom) {
   while (from > 0 && !isSent(all[from])) from--
   c.from = from
   c.count = all.length - from
-  const items = all.slice(from).map((en) => drawEntry(en, a)).filter(Boolean)
+  // Not all there yet, it is not drawn: how far it is is said instead.
+  const items = c.ready ? all.slice(from).map((en) => drawEntry(en, a)).filter(Boolean) : [loadingView(c)]
   c.hidden = from
-  if (from || c.more) {
+  if (c.ready && (from || c.more)) {
     c.earlier ||= h('div', { class: 'earlier', onclick: () => { if (c.hidden) showEarlier(c); else loadEarlier(a.id) } })
-    c.earlier.textContent = from ? `${from} earlier` : c.loadingEarlier ? 'Loading earlier…' : 'Earlier'
+    c.earlier.textContent = earlierText(c)
     items.unshift(c.earlier)
   }
   const out = outgoingViews(a)
-  if (!items.length && !out.length) items.push(h('div', { class: 'empty' }, c.ready ? 'Nothing yet: the first message you send starts it.' : 'Loading…'))
+  if (!items.length && !out.length) items.push(h('div', { class: 'empty' }, 'Nothing yet: the first message you send starts it.'))
   // While it works, three dots under its last word, where its next comes;
   // not under a reply it is writing, which has a cursor of its own.
   const last = c.entries[c.entries.length - 1]
@@ -9425,6 +9491,7 @@ function subFollow(id) {
   es.onmessage = (m) => {
     const e = JSON.parse(m.data)
     apply(c, e)
+    if (!c.ready) heardPiece(c, m)
     // One in the history a page opens with is long past.
     if (e.kind === 'user' && c.ready) arrived(id, e)
     if (e.kind === 'status' && !e.ephemeral && c.ready) {
@@ -9433,6 +9500,7 @@ function subFollow(id) {
     }
     if (S.sub === id && c.ready) scheduleSub()
   }
+  es.addEventListener('loading', (m) => heardLoading(c, m))
   es.addEventListener('ready', (m) => { heardReady(c, m); if (S.sub === id) scheduleSub() })
   es.onerror = () => {
     if (es.readyState === EventSource.CLOSED && S.sub === id) setTimeout(() => S.sub === id && S.subEs === es && (S.subEs = null, subFollow(id)), 2000)
@@ -9477,9 +9545,9 @@ function renderSubChat() {
   const sel = typing && [typing.selectionStart, typing.selectionEnd]
   const c = convo(a.id)
   const all = groupTools(c.entries)
-  const items = all.slice(-subShown).map((en) => drawEntry(en, a)).filter(Boolean)
+  const items = c.ready ? all.slice(-subShown).map((en) => drawEntry(en, a)).filter(Boolean) : [loadingView(c)]
   const out = outgoingViews(a)
-  if (!items.length && !out.length) items.push(h('div', { class: 'empty' }, c.ready ? 'Nothing yet.' : 'Loading…'))
+  if (!items.length && !out.length) items.push(h('div', { class: 'empty' }, 'Nothing yet.'))
   const last = c.entries[c.entries.length - 1]
   if (c.ready && a.state?.status === 'working' && !(last?.kind === 'assistant' && last.live)) {
     c.typing ||= h('div', { class: 'typing-row', role: 'status', 'aria-label': `${agentTitle(a)} is working` },

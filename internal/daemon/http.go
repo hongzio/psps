@@ -1051,7 +1051,11 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		if webView && tail > 0 {
 			evs, earlier, asked, err := m.webTail(agentID, before, tail)
-			reply(w, webTail{Events: newWebView().events(evs), Earlier: earlier, Asked: asked}, err)
+			if err != nil {
+				reply(w, nil, err)
+				return
+			}
+			replySized(w, webTail{Events: newWebView().events(evs), Earlier: earlier, Asked: asked})
 			return
 		}
 		if tail > 0 {
@@ -1104,11 +1108,7 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if agentID != "" {
 		var evs []event.Event
 		var err error
-		// What the ready event says: with a tail, whether there is more.
-		ready := struct {
-			Earlier *bool  `json:"earlier,omitempty"`
-			Asked   string `json:"asked,omitempty"`
-		}{Earlier: new(bool)}
+		ready := historyStart{Earlier: new(bool)}
 		switch {
 		case webView && tail > 0:
 			evs, *ready.Earlier, ready.Asked, err = m.webTail(agentID, 0, tail)
@@ -1124,11 +1124,19 @@ func (m *Manager) handleEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Sent as one: a flush for each would compress each alone.
-		for _, e := range evs {
-			if write(e) != nil {
+		if webView {
+			if web.history(evs, ready) != nil {
 				return
 			}
-			last = e.ID
+		} else {
+			for _, e := range evs {
+				if write(e) != nil {
+					return
+				}
+			}
+		}
+		if len(evs) > 0 {
+			last = evs[len(evs)-1].ID
 		}
 		// The history is all there: an agent with none has none, rather
 		// than one still on its way.

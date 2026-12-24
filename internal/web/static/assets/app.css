@@ -721,6 +721,11 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .error-line { color: var(--err); font-size: 13.5px; }
 .interrupted { color: var(--warn); font-size: 13.5px; text-align: center; }
 .empty { color: var(--muted); text-align: center; margin-top: 15vh; }
+.convo-loading { display: flex; flex-direction: column; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.convo-loading progress { appearance: none; width: min(220px, 60%); height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--border); }
+.convo-loading progress::-webkit-progress-bar { background: var(--border); }
+.convo-loading progress::-webkit-progress-value { background: var(--accent); transition: width .15s; }
+.convo-loading progress::-moz-progress-bar { background: var(--accent); }
 
 /* Composer */
 .composer {

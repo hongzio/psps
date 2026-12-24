@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -193,6 +195,55 @@ func (m *Manager) handleOutputs(w http.ResponseWriter, r *http.Request) {
 	reply(w, out, nil)
 }
 
+// sizeHeader is a page of a history's size before it is compressed, which
+// is what a browser counts it by as it comes.
+const sizeHeader = "X-Psps-Size"
+
+// replySized is reply, saying first how much is to come.
+func replySized(w http.ResponseWriter, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(sizeHeader, strconv.Itoa(len(b)))
+	w.Write(b)
+}
+
+// historyStart is what a followed history's ready event says: with a tail,
+// whether there are events before it, and what was asked (webTail).
+type historyStart struct {
+	// Size, in a page's loading event, is how many bytes are to come.
+	Size    int    `json:"size,omitempty"`
+	Earlier *bool  `json:"earlier,omitempty"`
+	Asked   string `json:"asked,omitempty"`
+}
+
+// history writes the events a page opens with, after how much they are (a
+// loading event, sent at once), for the page to say how far it is. That
+// says where they start too: a page cut off before they are all there goes
+// on from the last it got, and is told that no more.
+func (s *webStream) history(evs []event.Event, start historyStart) error {
+	w := s.w
+	var buf bytes.Buffer
+	s.w = &buf
+	defer func() { s.w = w }()
+	for _, e := range evs {
+		if err := s.write(e); err != nil {
+			return err
+		}
+	}
+	start.Size = buf.Len()
+	b, _ := json.Marshal(start)
+	if _, err := fmt.Fprintf(w, "event: loading\ndata: %s\n\n", b); err != nil {
+		return err
+	}
+	s.flush()
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
 // liveEvery is how often a followed message's text is sent as it is
 // written: the page draws no oftener, and each event sent costs a packet.
 const liveEvery = 40 * time.Millisecond
@@ -200,7 +251,7 @@ const liveEvery = 40 * time.Millisecond
 // webStream writes events to a followed page. The first piece of a message
 // goes at once, those that come within liveEvery of the last sent together.
 type webStream struct {
-	w     http.ResponseWriter
+	w     io.Writer
 	flush func()
 	view  *webView
 	held  *event.Event // pieces of one item not sent yet, as one
@@ -208,7 +259,7 @@ type webStream struct {
 	quiet bool         // none is: the timer is not running
 }
 
-func newWebStream(w http.ResponseWriter, flush func()) *webStream {
+func newWebStream(w io.Writer, flush func()) *webStream {
 	t := time.NewTimer(time.Hour)
 	t.Stop()
 	return &webStream{w: w, flush: flush, view: newWebView(), timer: t, quiet: true}
