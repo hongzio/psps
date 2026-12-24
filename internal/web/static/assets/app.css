@@ -543,10 +543,11 @@ a.btn { display: inline-flex; align-items: center; color: var(--text); text-deco
 .msg-images img { display: block; height: 120px; max-width: 100%; object-fit: cover; border-radius: 8px; background: var(--bg); }
 .msg-edit .msg-images { justify-content: flex-end; }
 /* A file not an image: a chip that downloads it. */
-.msg-images a.msg-file {
+.msg-images .msg-file {
   display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 6px 10px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; text-decoration: none; font-size: 13px;
 }
+.msg-out-pct { font-variant-numeric: tabular-nums; }
 .msg-images a.msg-file:hover { border-color: var(--accent); }
 .msg-file .icon { flex: none; width: 16px; height: 16px; color: var(--muted); }
 .msg-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
