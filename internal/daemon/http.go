@@ -354,6 +354,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/changes", m.handleChanges)
 	mux.HandleFunc("POST /v1/agents/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxMessageBytes)
+		m.countUpload(r)
 		var req api.Message
 		if !decode(w, r, &req) {
 			return

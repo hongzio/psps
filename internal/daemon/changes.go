@@ -29,7 +29,15 @@ type changes struct {
 type changeSub struct {
 	mu      sync.Mutex
 	pending map[string]bool
+	uploads map[string]int // percent come, by key
 	wake    chan struct{}
+}
+
+func (s *changeSub) nudge() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func newChanges() *changes {
@@ -45,7 +53,7 @@ var (
 
 func (m *Manager) subscribeChanges() *changeSub {
 	c := m.changes
-	s := &changeSub{pending: map[string]bool{}, wake: make(chan struct{}, 1)}
+	s := &changeSub{pending: map[string]bool{}, uploads: map[string]int{}, wake: make(chan struct{}, 1)}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.subs[s] = struct{}{}
@@ -124,10 +132,7 @@ func (m *Manager) watchChanges() {
 				s.pending[t] = true
 			}
 			s.mu.Unlock()
-			select {
-			case s.wake <- struct{}{}:
-			default:
-			}
+			s.nudge()
 		}
 		c.mu.Unlock()
 	}
@@ -209,10 +214,22 @@ func (s *changeSub) take() []string {
 	return out
 }
 
+func (s *changeSub) takeUploads() []upload {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []upload
+	for key, percent := range s.uploads {
+		out = append(out, upload{key, percent})
+	}
+	clear(s.uploads)
+	return out
+}
+
 // handleChanges streams the names of the lists that change: an event
 // "hello" first, after which the web reads them all (it may have missed
 // some while it was away), then one event named for each list, agents,
-// isolations, services or custom, each time it changes.
+// isolations, services or custom, each time it changes; and "upload" as a
+// message being sent comes in.
 func (m *Manager) handleChanges(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -234,6 +251,12 @@ func (m *Manager) handleChanges(w http.ResponseWriter, r *http.Request) {
 		case <-sub.wake:
 			for _, t := range sub.take() {
 				if _, err := fmt.Fprintf(w, "event: %s\ndata: {}\n\n", t); err != nil {
+					return
+				}
+			}
+			for _, u := range sub.takeUploads() {
+				b, _ := json.Marshal(u)
+				if _, err := fmt.Fprintf(w, "event: upload\ndata: %s\n\n", b); err != nil {
 					return
 				}
 			}

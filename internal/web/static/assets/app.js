@@ -78,36 +78,6 @@ async function api(method, path, body, signal, onProgress) {
   return data
 }
 
-// upload is api's POST for a body that takes a while to go. onProgress hears
-// how much of it has, from 0 to 1. It gives up once nothing more of it goes
-// for sendTimeout or, all of it gone, no answer comes for answerTimeout.
-function upload(path, body, onProgress) {
-  return new Promise((ok, fail) => {
-    const x = new XMLHttpRequest()
-    let timer = 0
-    const wait = (ms) => {
-      clearTimeout(timer)
-      timer = setTimeout(() => { fail(new DOMException('', 'TimeoutError')); x.abort() }, ms)
-    }
-    x.upload.onprogress = (e) => { wait(sendTimeout); if (e.lengthComputable) onProgress(e.loaded / e.total) }
-    x.upload.onload = () => { wait(answerTimeout); onProgress(1) }
-    x.onerror = () => fail(new Error('the connection was lost'))
-    x.onload = () => {
-      if (x.status === 401) return fail(new Unauthorized())
-      let data = {}
-      try { data = JSON.parse(x.responseText) } catch {}
-      if (x.status < 200 || x.status > 299) return fail(new Error(data.error || x.statusText || `error ${x.status}`))
-      ok(data)
-    }
-    x.onloadend = () => clearTimeout(timer)
-    x.open('POST', path)
-    x.setRequestHeader('Content-Type', 'application/json')
-    x.setRequestHeader('X-Psps-Request', '1')
-    wait(sendTimeout)
-    x.send(JSON.stringify(body))
-  })
-}
-
 async function readBody(body, size, onProgress) {
   const reader = body.getReader(), dec = new TextDecoder()
   let text = '', got = 0
@@ -1384,6 +1354,8 @@ function startPolling() {
     // A shared folder's disk began or stopped keeping what needs it waiting.
     'volume-checks': () => guarded(refreshVolumeChecks),
     // An installed service, or one of their runs.
+    // How much of a message being sent has come.
+    upload: (e) => heardUpload(JSON.parse(e.data)),
     custom: () => S.view === 'services' ? guarded(async () => { await refreshCustom(); if (!editing('services')) renderServices() }) : null,
   }
   const open = () => {
@@ -1399,6 +1371,7 @@ function startPolling() {
     // session that had ended left the page empty, with no way to sign in:
     // ask, and show the sign-in page if that was it.
     es.onerror = async () => {
+      uploadsUnheard()
       if (es.readyState !== EventSource.CLOSED) return
       es = null
       if (await signedOut()) { S.authed = false; render() }
@@ -1409,6 +1382,7 @@ function startPolling() {
     clearTimeout(retry)
     retry = null
     if (es) { es.close(); es = null }
+    uploadsUnheard()
   }
   // The first load always happens, a hidden tab's too.
   if (document.hidden && S.authed) all()
@@ -1544,6 +1518,51 @@ const sendTimeout = 30000
 // answerTimeout is for the daemon to put a message's files in the isolation.
 const answerTimeout = 120000
 
+// uploads are the messages with files going now, by key. The daemon says
+// how much of each has come (/v1/changes): the browser knows only what it
+// handed on, which a forward on this device takes whole at once.
+const uploads = new Map() // key -> { m, id, size, stop, timer }
+
+// uploadWait gives one up when nothing is heard for ms.
+function uploadWait(u, ms) {
+  clearTimeout(u.timer)
+  u.timer = setTimeout(() => u.stop.abort(new DOMException('', 'TimeoutError')), ms)
+}
+
+// uploadUnheard is for one the daemon cannot be heard about, the page
+// hidden or its stream down: it has the time a slow link (10 kB/s) takes.
+function uploadUnheard(u) {
+  uploadWait(u, answerTimeout + u.size / 10)
+}
+
+function uploadsUnheard() {
+  for (const u of uploads.values()) uploadUnheard(u)
+}
+
+function heardUpload({ key, percent }) {
+  const u = uploads.get(key)
+  if (!u) return
+  uploadWait(u, percent < 100 ? sendTimeout : answerTimeout)
+  const { m, id } = u, was = m.up
+  m.up = percent < 100 ? percent : null
+  // Only its number changes: the conversation is not drawn for that.
+  if (was != null && m.up != null && m.pct) m.pct.textContent = ` ${m.up}%`
+  else redrawOut(id)
+}
+
+async function upload(id, m, path) {
+  const body = { text: m.text, key: m.key, files: m.files.map((f) => ({ name: f.name, data: f.b64 })) }
+  const u = { m, id, size: m.files.reduce((n, f) => n + f.b64.length, 0), stop: new AbortController(), timer: 0 }
+  uploads.set(m.key, u)
+  uploadUnheard(u)
+  try {
+    await api('POST', `${path}?key=${m.key}`, body, u.stop.signal)
+  } finally {
+    clearTimeout(u.timer)
+    uploads.delete(m.key)
+  }
+}
+
 function sendOut(id, text, files) {
   // The key makes a message sent twice, its answer lost, arrive once.
   const m = { key: Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join(''), text, files: files || [] }
@@ -1565,15 +1584,8 @@ async function deliverAfter(before, id, m, first) {
   await Promise.all(before)
   const path = `/v1/agents/${enc(id)}/messages`
   try {
-    if (m.files.length) {
-      await upload(path, { text: m.text, key: m.key, files: m.files.map((f) => ({ name: f.name, data: f.b64 })) }, (part) => {
-        const was = m.up
-        m.up = part < 1 ? Math.floor(part * 100) : null
-        // Only its number changes: the conversation is not drawn for that.
-        if (was != null && m.up != null && m.pct) m.pct.textContent = ` ${m.up}%`
-        else redrawOut(id)
-      })
-    } else await api('POST', path, { text: m.text, key: m.key }, AbortSignal.timeout(sendTimeout))
+    if (m.files.length) await upload(id, m, path)
+    else await api('POST', path, { text: m.text, key: m.key }, AbortSignal.timeout(sendTimeout))
     m.state = 'sent'
     m.at = Date.now()
     setTimeout(redrawOut, outgoingFor + 100, id)
@@ -1600,14 +1612,14 @@ function dropOut(id, m) {
 
 // arrived takes away the message whose event came: the one that says the
 // same with as many files, or, its words having been changed, the first with
-// as many files whose upload is done, or the first of those sent.
+// as many files that did not fail, or the first of those sent.
 function arrived(id, e) {
   const list = outgoing.get(id)
   if (!list || !isSent({ kind: 'user', text: e.text || '' })) return
   const text = (e.text || '').trim()
   const n = e.images?.length || 0
   const m = list.find((x) => x.text === text && x.files.length === n) ||
-    (n && list.find((x) => x.files.length === n && x.up === null)) ||
+    (n && list.find((x) => x.files.length === n && x.state !== 'failed')) ||
     list.find((x) => x.state === 'sent')
   if (m) dropOut(id, m)
 }
