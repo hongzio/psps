@@ -3078,7 +3078,7 @@ function reloadButton(a) {
     type: 'button', class: 'title-tool', 'aria-label': 'Reload agent', disabled: !!why,
     title: why || 'Reload: a new process now, resuming the conversation, with its environment, options and skills read afresh',
     onclick: () => guarded(async () => { await api('POST', `/v1/agents/${enc(a.id)}/reload`); toast('Reloading') }),
-  }, icon('rotate-cw'))
+  }, icon('rotate-cw'), h('span', { class: 'label' }, ' Reload'))
 }
 
 // forkedFrom is the ID of the agent a was forked from, while psps has it.
@@ -3096,12 +3096,12 @@ function renderTopbar() {
   // replaceChildren turns null into the text "null"; keep only nodes.
   slot.replaceChildren(...[
     topbar([agentTitle(a),
-      h('button', { type: 'button', class: 'title-tool', title: 'Name, ID and team', 'aria-label': 'Edit agent', onclick: () => editAgent(a) }, icon('pencil')),
+      h('button', { type: 'button', class: 'title-tool', title: 'Name, ID and team', 'aria-label': 'Edit agent', onclick: () => editAgent(a) }, icon('pencil'), h('span', { class: 'label' }, ' Edit')),
       a.archived_at ? null : reloadButton(a),
       a.archived_at ? null : h('button', {
         type: 'button', class: 'title-tool', title: a.no_archive ? 'Archiving is prevented in Agent settings' : 'Archive (x)', 'aria-label': 'Archive agent',
         disabled: !!a.no_archive, onclick: () => askArchive(a),
-      }, icon('archive'))], a.host ? `${a.kind} · on the Mac · ${tildeHome(a.workdir)}`
+      }, icon('archive'), h('span', { class: 'label' }, ' Archive'))], a.host ? `${a.kind} · on the Mac · ${tildeHome(a.workdir)}`
       : `${a.kind} · ${a.isolation} · ${shownID(a)}` + (a.team ? ` · team ${a.team}` : '') + (forkedFrom(a) ? ` · fork of ${forkedFrom(a)}` : ''),
       h('span', { class: 'chip ' + st }, st),
       a.host ? h('span', { class: 'chip host', title: 'It runs on this Mac, outside every isolation' }, icon('monitor'), 'host') : null,
@@ -3174,7 +3174,8 @@ function renderTopbar() {
 }
 
 // fitTopbar keeps the agent's name readable: when the actions crowd it,
-// they lose their labels first, then the last of them go behind ⋯.
+// they lose their labels first, then the last of them go behind ⋯, then the
+// name's own tools do, and last the chips move down to the line under it.
 const titleMin = 140
 function fitTopbar() {
   const bar = document.querySelector('#topbar-slot .topbar')
@@ -3192,19 +3193,28 @@ function fitTopbar() {
     actions.append(more)
     bar.append(menu)
   }
-  actions.prepend(...menu.children)
-  actions.append(more)
-  bar.classList.remove('compact')
+  // Undo the last fit, so that it starts from the whole bar.
+  const title = bar.querySelector('.title'), row = title.querySelector('.title-row'), sub = title.querySelector('.sub')
+  row.append(...menu.querySelectorAll('.title-tool'))
+  title.after(...sub.querySelectorAll('.chip'))
+  // After what stayed out: Stop is first, and where the folding ends.
+  actions.append(...menu.children, more)
+  bar.classList.remove('compact', 'stacked')
   more.hidden = true
   // The name's tools (Edit, Archive) sit in the title too; the room is the name's.
-  const tools = [...bar.querySelectorAll('.title-tool')].reduce((w, b) => w + b.getBoundingClientRect().width, 0)
-  const crowded = () => bar.querySelector('.title').getBoundingClientRect().width - tools < titleMin || bar.scrollWidth > bar.clientWidth
+  const toolsWidth = () => [...row.querySelectorAll('.title-tool')].reduce((w, b) => w + b.getBoundingClientRect().width, 0)
+  const crowded = () => title.getBoundingClientRect().width - toolsWidth() < titleMin || bar.scrollWidth > bar.clientWidth
   if (crowded()) bar.classList.add('compact')
   if (crowded()) {
     more.hidden = false
     // Stop stays out: it is wanted at once.
     let b
     while (crowded() && (b = more.previousElementSibling) && !b.classList.contains('stop')) menu.prepend(b)
+  }
+  if (crowded()) menu.append(...row.querySelectorAll('.title-tool'))
+  if (crowded()) {
+    bar.classList.add('stacked')
+    sub.prepend(...bar.querySelectorAll(':scope > .chip'))
   }
   // A count behind ⋯ (mail, crons, TODO) still shows that there is one.
   more.classList.toggle('has-badge', !!menu.querySelector('.badge'))

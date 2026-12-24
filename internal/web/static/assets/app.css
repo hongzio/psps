@@ -461,7 +461,15 @@ body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none
 .title-tool:hover:not(:disabled) { background: var(--code); color: var(--text); }
 .title-tool:disabled { opacity: .45; cursor: default; }
 @media (hover: none) { .title-tool { width: 32px; height: 32px; } }
+.title-tool .label { display: none; }
+/* Behind ⋯ they are items like the actions there. */
+.more-menu .title-tool { justify-content: flex-start; gap: 4px; width: auto; height: auto; padding: 8px 15px; color: var(--text); font-weight: 500; }
+.more-menu .title-tool .icon { width: 1.15em; height: 1.15em; }
+.more-menu .title-tool .label { display: inline; }
 .topbar .sub { color: var(--muted); font-size: 12.5px; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* No room beside the name: the chips start the line under it. */
+.topbar.stacked .title { overflow-x: clip; }
+.topbar .sub .chip { margin-right: 6px; padding: 1px 8px; font-family: system-ui, sans-serif; font-size: 11.5px; vertical-align: middle; }
 .menu-btn { display: none; border: 0; background: transparent; font-size: 20px; padding: 4px 6px; }
 .chip {
   display: inline-flex;
