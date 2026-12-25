@@ -1008,6 +1008,9 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--mut
   border-right: 1px solid var(--border); background: var(--bg);
   display: flex; flex-direction: column; gap: 4px;
 }
+/* A list longer than the page scrolls: a min-height of its own would let an
+   item shrink to it, under what it holds. */
+.master > * { flex: none; }
 .master .label, .detail .label { font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .master-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 8px 8px 4px; }
 .master-head:not(:first-child) { margin-top: 12px; }
