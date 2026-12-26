@@ -1611,8 +1611,8 @@ kbd {
 /* The top bar's button, last, set off from the agent's own by a rule. */
 .bm-sep { display: none; flex: none; width: 1px; height: 22px; margin: 0 2px; background: var(--border); }
 .topbar .actions + .bm-sep { display: block; }
-.bm-btn { position: relative; flex: none; padding: 7px 9px; }
-.bm-btn.on { background: var(--accent-soft); color: var(--accent); }
+.bm-btn { position: relative; flex: none; padding: 7px 9px; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.bm-btn.on, .bm-btn.held { background: var(--accent-soft); color: var(--accent); }
 .bm-pip { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
 /* A message's bookmark: by its name line, or beside your own message;

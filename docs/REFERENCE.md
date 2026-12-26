@@ -222,7 +222,11 @@ The last button of the top bar (or `]`) opens a drawer on the right with five
 tabs, **Bookmarks**, **Files** (below), **Subagents** (`/btw`), **Ask**
 (the asks the open agent left you, under [Ask](#ask)) and **Tasks** (below): a
 column beside the conversation on a wide screen (its edge drags to resize it),
-the whole screen on a phone. Any message can be kept: one you sent, a mail
+the whole screen on a phone. On a touch screen, holding that button
+half a second puts the page in full screen, without the browser's bars, and
+holding it again takes it out (not on an iPhone, whose browsers have no full
+screen for a page). With no tap in the few seconds before, the browser allows
+it only as the finger lifts: the button lights up to say so. Any message can be kept: one you sent, a mail
 another agent sent, or an agent's reply. On a desktop its bookmark shows when
 you point at it; on a phone, tap the message for a bar with **Bookmark** and
 **Copy** (a long press still selects its text). A kept message wears a filled

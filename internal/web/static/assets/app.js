@@ -8116,10 +8116,49 @@ function setBmOpen(open) {
 }
 
 function bmButton() {
-  return h('button', {
+  const btn = h('button', {
     type: 'button', class: 'btn ghost bm-btn' + (S.bmOpen ? ' on' : ''), title: 'Bookmarks, files, subagents, asks and tasks (])', 'aria-label': 'Bookmarks, files, subagents, asks and tasks',
     'aria-pressed': String(S.bmOpen), 'aria-controls': 'bookmarks', onclick: () => setBmOpen(!S.bmOpen),
   }, icon('panel-right'), (S.bmPip || agentById(S.sel)?.asks) && !S.bmOpen ? h('span', { class: 'bm-pip' }) : null)
+  if (coarse && document.fullscreenEnabled) holdFullscreen(btn)
+  return btn
+}
+
+// holdFullscreen: on a touch screen, btn held half a second puts the page in
+// full screen, the browser's bars gone, or takes it out, the finger still
+// down. A browser lets a page in only shortly after a tap or a key, and a
+// press counts once it is let go: with none just before, the button lights
+// up and the page goes in as the finger lifts. An iPhone's browser has no
+// full screen for a page, so there the button only taps.
+function holdFullscreen(btn) {
+  let timer = 0
+  let held = false
+  let waits = false
+  const failed = (x) => toast('Full screen: ' + x.message, true)
+  const enter = () => document.documentElement.requestFullscreen().catch(failed)
+  const wait = (on) => { waits = on; btn.classList.toggle('held', on) }
+  btn.addEventListener('pointerdown', () => {
+    held = false
+    wait(false)
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      held = true
+      navigator.vibrate?.(10)
+      if (document.fullscreenElement) document.exitFullscreen().catch(failed)
+      else if (navigator.userActivation?.isActive) enter()
+      else wait(true)
+    }, 500)
+  })
+  for (const ev of ['pointerleave', 'pointercancel']) btn.addEventListener(ev, () => { clearTimeout(timer); wait(false) })
+  btn.addEventListener('pointerup', () => {
+    clearTimeout(timer)
+    if (!waits) return
+    wait(false)
+    enter()
+  })
+  btn.addEventListener('contextmenu', (e) => e.preventDefault())
+  // Capture, so the tap's own handler never sees the click of a hold.
+  btn.addEventListener('click', (e) => { if (held) { held = false; e.stopImmediatePropagation() } }, true)
 }
 
 function renderBmButtons() {
